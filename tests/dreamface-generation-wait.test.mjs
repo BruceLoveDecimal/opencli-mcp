@@ -118,6 +118,23 @@ it('does not count the same media URL twice toward the required output count', a
 it('does not navigate an unrelated page in order to read generation state', async () => {
   const { tab, requests } = fixture(() => []);
   tab.url = async () => 'https://unrelated.example/';
-  await expect(waitForGeneration(tab, origin, task, 1)).rejects.toThrow('submitting page');
+  await expect(waitForGeneration(tab, origin, task, 1)).rejects.toThrow('This tab is on https://unrelated.example');
   expect(requests).toEqual([]);
+});
+
+it('opens the site in a tab that has none yet, and names the origin when the tab is on another site', async () => {
+  vi.useFakeTimers();
+  const { tab } = fixture(() => [answer('old'), answer('new')]);
+  let current = 'about:blank';
+  const visited = [];
+  tab.url = async () => current;
+  tab.goto = async (url) => { visited.push(url); current = url; };
+  const pending = waitForGeneration(tab, origin, task, 5);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(await pending).toMatchObject({ status: 'artifact_available' });
+  expect(visited).toEqual([origin + '/zh/home']);
+
+  current = 'https://example.com/';
+  await expect(waitForGeneration(tab, origin, task, 5)).rejects.toThrow('This tab is on https://example.com, not ' + origin);
+  expect(visited).toHaveLength(1);
 });

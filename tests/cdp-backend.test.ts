@@ -331,6 +331,54 @@ describe.skipIf(!CHROME)('cdp backend', () => {
   }, 60_000);
   afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
+  it('lists and claims tabs it did not open, masks credential headers and releases claimed tabs on finalize', async () => {
+    const site = await startSite(); cleanup.push(site.close);
+    const chrome = await startChrome();
+    cleanup.push(async () => { chrome.proc.kill(); await new Promise((r) => chrome.proc.once('exit', r)); fs.rmSync(chrome.profile, { recursive: true, force: true, maxRetries: 5 }); });
+    // a tab the user (or an earlier server process) opened before this session
+    await fetch(`${chrome.endpoint}/json/new?${site.url}/app`, { method: 'PUT' });
+    const transport = new StdioClientTransport({ command: process.execPath, args: ['--import', 'tsx', path.resolve('src/main.ts'), 'cdp', '--endpoint', chrome.endpoint], stderr: 'ignore' });
+    const client = new Client({ name: 'claim-test', version: '1' }, { capabilities: {} });
+    await client.connect(transport); cleanup.push(() => client.close());
+
+    const listed = parse(await client.callTool({ name: 'tab_list', arguments: { user: true } }));
+    const userTabs = listed.userTabs as Array<{ tabId: number; url: string }>;
+    const mine = userTabs.find((t) => t.url === `${site.url}/app`);
+    expect(mine, JSON.stringify(listed)).toBeDefined();
+    expect(parse(await client.callTool({ name: 'tab_claim', arguments: { active: true } }))).toMatchObject({ ok: false, error: { code: 'not_supported' } });
+    expect(parse(await client.callTool({ name: 'tab_claim', arguments: { tabId: mine!.tabId, expectedUrl: `${site.url}/other` } }))).toMatchObject({ ok: false, error: { code: 'claim_identity_mismatch' } });
+    const claimed = parse(await client.callTool({ name: 'tab_claim', arguments: { tabId: mine!.tabId, observe: true } }));
+    expect(claimed, JSON.stringify(claimed)).toMatchObject({ ok: true });
+    expect(String(claimed.state)).toContain('Home');
+    expect((parse(await client.callTool({ name: 'tab_list', arguments: { user: true } })).userTabs as unknown[]).some((t) => (t as { tabId: number }).tabId === mine!.tabId)).toBe(false);
+
+    // a request carrying a credential header: the name stays visible, the value never reaches the agent
+    await client.callTool({ name: 'js', arguments: { code: `const t = await browser.tabs.selected(); await t.evaluate("fetch('/api/me', { headers: { token: JSON.parse(localStorage.getItem('auth')).token } }).then((r) => r.status)", { allowWrite: true })` } });
+    // the page's fetch can settle before the browser reports the request finished; poll the capture briefly
+    let meEntries: Array<{ seq: number }> = [];
+    for (let i = 0; i < 20 && meEntries.length === 0; i++) {
+      meEntries = parse(await client.callTool({ name: 'network_inspect', arguments: { action: 'list', filter: '/api/me' } })).entries as Array<{ seq: number }>;
+      if (meEntries.length === 0) await new Promise((r) => setTimeout(r, 100));
+    }
+    const meSeq = meEntries[0].seq;
+    const meDetail = parse(await client.callTool({ name: 'network_inspect', arguments: { action: 'detail', seq: meSeq, part: 'request' } }));
+    expect(meDetail.requestHeaders, JSON.stringify(meDetail)).toMatchObject({ token: '******' });
+    expect(JSON.stringify(meDetail)).not.toContain('tok-123');
+    await client.callTool({ name: 'tab_goto', arguments: { url: `${site.url}/`, observe: false } });
+    await client.callTool({ name: 'tab_act', arguments: { action: 'fill', target: { label: 'Name' }, value: 'Ada' } });
+    await client.callTool({ name: 'tab_act', arguments: { action: 'click', target: { role: 'button', name: 'Submit' } } });
+    await client.callTool({ name: 'tab_expect', arguments: { text: 'Welcome, Ada' } });
+    const list = parse(await client.callTool({ name: 'network_inspect', arguments: { action: 'list', filter: '/api/signup' } }));
+    const seq = (list.entries as Array<{ seq: number }>)[0].seq;
+    const detail = parse(await client.callTool({ name: 'network_inspect', arguments: { action: 'detail', seq, part: 'request' } }));
+    expect(detail.requestHeaders).toMatchObject({ 'content-type': 'application/json' });
+
+    const finalized = parse(await client.callTool({ name: 'session_finalize', arguments: {} }));
+    expect(finalized, JSON.stringify(finalized)).toMatchObject({ ok: true });
+    const pages = await (await fetch(`${chrome.endpoint}/json/list`)).json() as Array<{ url: string }>;
+    expect(pages.some((p) => p.url === `${site.url}/`)).toBe(true);
+  }, 60_000);
+
   it('drives a headless Chrome through the MCP tools, captures its requests and keeps it on allowed origins', async () => {
     const site = await startSite();
     cleanup.push(site.close);

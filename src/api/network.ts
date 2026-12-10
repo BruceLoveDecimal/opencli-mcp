@@ -19,6 +19,15 @@ export function networkSummary(e: NetworkEntry): Record<string, unknown> {
   };
 }
 
+/** Header names whose values are credentials. The name stays visible so a caller can see which header carries auth. */
+const SECRET_HEADER = /^(authorization|proxy-authorization|cookie|set-cookie|x-csrf-token|x-xsrf-token)$|token|secret|passw|api[-_]?key|session[-_]?id|^x-auth/i;
+export const REDACTED = '******';
+
+export function redactHeaders(headers: unknown): Record<string, string> {
+  if (!headers || typeof headers !== 'object') return {};
+  return Object.fromEntries(Object.entries(headers as Record<string, unknown>).map(([k, v]) => [k, SECRET_HEADER.test(k) ? REDACTED : String(v)]));
+}
+
 export function networkDetail(e: NetworkEntry, opts: { part?: 'request' | 'response'; start?: number; maxChars?: number } = {}): Record<string, unknown> {
   const part = opts.part ?? 'response';
   const raw = String(part === 'request' ? e.requestBodyPreview ?? '' : e.responsePreview ?? '');
@@ -28,8 +37,9 @@ export function networkDetail(e: NetworkEntry, opts: { part?: 'request' | 'respo
   const nextStart = start + maxChars < raw.length ? start + maxChars : undefined;
   return {
     ...networkSummary(e),
-    requestHeaders: e.requestHeaders ?? {},
-    responseHeaders: e.responseHeaders ?? {},
+    // credentials never enter the agent's context; page_request can still send them by reference (${name} + secrets)
+    requestHeaders: redactHeaders(e.requestHeaders),
+    responseHeaders: redactHeaders(e.responseHeaders),
     body: { part, text: raw.slice(start, start + maxChars), start, ...(nextStart !== undefined && { nextStart }), fullSize,
       captureTruncated: part === 'request' ? e.requestBodyTruncated ?? false : e.responseBodyTruncated ?? false },
   };
