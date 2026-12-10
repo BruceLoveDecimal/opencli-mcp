@@ -13,9 +13,9 @@ export default defineAdapter({
     { name: 'conversation_id', type: 'string', help: 'Canvas conversation id from this submission' },
     { name: 'message_id', type: 'string', help: 'Exact assistant message id for this submitted turn; never use the latest message of an old project' },
     { name: 'count', type: 'int', default: 1, min: 1, max: 4, help: 'Minimum number of readable media items to await; observed_count reports extra candidates' },
-    { name: 'timeout_sec', type: 'int', default: 60, min: 1, max: 180 },
+    { name: 'timeout_sec', type: 'int', default: 45, min: 1, max: 180, help: 'Keep below your MCP client\'s request timeout (often 60s); a pending result is safe to read again' },
     ORIGIN_ARG,
   ],
   result: { kind: 'value', description: 'artifact_available, pending or failed; exact handle, media readability, and separately reported terminal state', fields: { status: 'string', terminal: 'string', handle: 'object', media: 'media[]' } },
-  async run({ tab, args }) { return waitForGeneration(tab, siteOrigin(args), args, args.timeout_sec ?? 60); },
+  async run({ tab, args }) { return waitForGeneration(tab, siteOrigin(args), args, args.timeout_sec ?? 45); },
 });

@@ -234,7 +234,7 @@ export const TRAPS = [
 export const COMMANDS = [
   { command: 'login', routes: ['/home'], page: '"登录/注册" → login dialog (email, password, reCAPTCHA checkbox after submit)', note: 'write: replaces the signed-in account; the reCAPTCHA is completed by a person' },
   { command: 'whoami', routes: ['/home'], page: 'account menu (email, plan). free_animate_left is the "N free times left today" line', note: 'read' },
-  { command: 'credits', routes: ['/home', '/canvas', '/all-tools'], page: 'top-right number = paid; free_uses_left = "5 / 5" in the account menu and the "N Free Daily" labels', note: 'read; the page may show 0 while loading' },
+  { command: 'credits', routes: ['/home', '/canvas', '/all-tools'], page: 'top-right number = paid; free_uses_left = "5 / 5" in the account menu and the "N Free Daily" labels; quotas = subscription allowances (AI_IMAGE remaining is the "499 free" badge on Dream Image 2.0 in the /image model picker)', note: 'read; the page may show 0 while loading. Verified 2026-12-11: Dream Image 2.0 uses AI_IMAGE quota (1 per submit), avatar lip sync uses LIP_SYNC on completion, paid models charge credits at submit' },
   { command: 'agent-models', routes: ['/home', '/canvas'], page: '"Agent Settings" → Driving Model', note: 'read' },
   { command: 'agent-tools', routes: ['/i-want', '/canvas'], page: '"View available tools" → "Tool List"', note: 'read' },
   { command: 'projects', routes: ['/canvas'], page: '"Content Creation" project list', note: 'read' },

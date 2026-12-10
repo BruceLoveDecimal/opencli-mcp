@@ -1,6 +1,6 @@
 // Observe one already-submitted generation. Never create a project, send a message, or replay a task.
 import { errors } from 'opencli-mcp/adapter-sdk';
-import { api, APP_VERSION, ids, messageRow, storedSession } from './_shared.js';
+import { api, APP_VERSION, ids, messageRow, storedSession, ensureOnSite } from './_shared.js';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -87,9 +87,11 @@ export async function waitForGeneration(tab, origin, args, timeoutSec) {
   const count = args.count ?? 1;
   if (!Number.isInteger(count) || count < 1 || count > 4) throw errors.argument('count must be within 1..4');
   const handle = { ...task, origin, count };
-  // Result observation must not navigate away from the UI that submitted the task.
-  const current = await tab.url();
-  if (!current || new URL(current).origin !== origin) throw errors.argument('Keep the submitting page on the requested origin before waiting');
+  // Result observation must not navigate away from the UI that submitted the task. A tab with no site open yet (the
+  // first command of a fresh session) has nothing to lose, so it is opened on the origin.
+  const current = await tab.url().catch(() => null);
+  if (!current || !/^https?:/.test(current)) await ensureOnSite(tab, origin);
+  else if (new URL(current).origin !== origin) throw errors.argument(`This tab is on ${new URL(current).origin}, not ${origin}`, 'Pass the origin the task was submitted on, or open that site in this tab first.');
   const s = await storedSession(tab);
   if (!s) throw errors.auth('DreamFace: not logged in');
   let last = { terminal: 'unconfirmed' };
