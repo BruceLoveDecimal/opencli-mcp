@@ -14,6 +14,14 @@ import type { SessionContext } from './context.js';
 import { pageRequest, type PageRequestOptions, type PageResponse } from './page-request.js';
 import { inspectUploadFiles } from './upload-files.js';
 
+/** Same document address: default ports and a bare trailing "/" path are ignored; query and hash must match. */
+export function sameDocumentUrl(a: string, b: string): boolean {
+  const norm = (u: string): string => {
+    try { const p = new URL(u); return `${p.protocol}//${p.hostname}${p.port ? `:${p.port}` : ''}${p.pathname === '/' ? '' : p.pathname}${p.search}${p.hash}`; } catch { return u; }
+  };
+  return norm(a) === norm(b);
+}
+
 export type Target = ({ frame?: FrameStep | FrameStep[]; /** container (css/selector/eN) to resolve inside */ within?: string }) & (
   | { ref: number | string }
   | { selector: string; nth?: number }
@@ -57,10 +65,22 @@ export class Tab {
     } finally { release(); }
   }
 
-  async goto(url: string, opts: { waitUntil?: 'load' | 'none'; settleMs?: number } = {}): Promise<{ url: string | null; title: string | null }> {
+  /**
+   * Load `url` in this tab. When the tab already shows exactly this URL the backends treat navigation as a no-op,
+   * which would leave stale state (and skip any network mock set since the last load), so the page is reloaded
+   * instead and the result carries `reloaded: true`. Pass `reload: false` to keep the old no-op behaviour.
+   */
+  async goto(url: string, opts: { waitUntil?: 'load' | 'none'; settleMs?: number; reload?: boolean } = {}): Promise<{ url: string | null; title: string | null; reloaded?: true }> {
     if (!/^(https?:\/\/|data:text\/html)/i.test(url)) throw new ActionError('invalid_url', 'Only http(s) (or data:text/html) URLs can be opened', 'Pass an absolute http:// or https:// URL');
+    const { reload = true, ...gotoOpts } = opts;
     return this.use(async (page) => {
-      await page.goto(url, opts);
+      const current = reload ? await page.getCurrentUrl().catch(() => null) : null;
+      if (current && sameDocumentUrl(current, url)) {
+        await page.history('reload');
+        await this.harvest(page);
+        return { ...(await this.info(page)), reloaded: true as const };
+      }
+      await page.goto(url, gotoOpts);
       await this.harvest(page);
       return this.info(page);
     });
@@ -153,16 +173,27 @@ export class Tab {
   async inspectViewport(): Promise<Record<string, unknown>> {
     return this.use((page) => page.evaluate<Record<string, unknown>>('({ width: innerWidth, height: innerHeight, deviceScaleFactor: devicePixelRatio, pointerCoarse: matchMedia("(pointer: coarse)").matches })'));
   }
+  /**
+   * mobile:true sets Chrome's mobile metrics and enables touch emulation, so `(pointer: coarse)` and touch events match
+   * a phone. `mobile` in the result is the emulation actually applied; `pointerCoarse` / `maxTouchPoints` are what the
+   * page now observes (they stay false/0 if the backend refused touch emulation — see `touchEmulation`).
+   */
   async viewport(opts: { width: number; height: number; mobile?: boolean }): Promise<Record<string, unknown>> {
+    const mobile = opts.mobile ?? false;
     return this.use(async (page) => {
-      await page.cdp('Emulation.setDeviceMetricsOverride', { width: opts.width, height: opts.height, deviceScaleFactor: 1, mobile: opts.mobile ?? false });
-      return { requested: { width: opts.width, height: opts.height, mobile: opts.mobile ?? false }, ...(await page.evaluate<Record<string, unknown>>('({ width: innerWidth, height: innerHeight, mobile: matchMedia("(pointer: coarse)").matches })')) };
+      await page.cdp('Emulation.setDeviceMetricsOverride', { width: opts.width, height: opts.height, deviceScaleFactor: 1, mobile });
+      let touchEmulation: true | string = true;
+      try { await page.cdp('Emulation.setTouchEmulationEnabled', mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false }); }
+      catch (err) { touchEmulation = err instanceof Error ? err.message : String(err); }
+      const seen = await page.evaluate<Record<string, unknown>>('({ width: innerWidth, height: innerHeight, pointerCoarse: matchMedia("(pointer: coarse)").matches, maxTouchPoints: navigator.maxTouchPoints })');
+      return { requested: { width: opts.width, height: opts.height, mobile }, ...seen, mobile, ...(touchEmulation !== true && { touchEmulation: { applied: false, error: touchEmulation } }) };
     });
   }
   async resetViewport(): Promise<Record<string, unknown>> {
     return this.use(async (page) => {
       await page.cdp('Emulation.clearDeviceMetricsOverride', {});
-      return { ...(await page.evaluate<Record<string, unknown>>('({ width: innerWidth, height: innerHeight })')) };
+      await page.cdp('Emulation.setTouchEmulationEnabled', { enabled: false }).catch(() => {});
+      return { ...(await page.evaluate<Record<string, unknown>>('({ width: innerWidth, height: innerHeight, pointerCoarse: matchMedia("(pointer: coarse)").matches })')) };
     });
   }
   /** Drive Chrome's composition path instead of synthesizing an Enter key during IME candidate selection. */

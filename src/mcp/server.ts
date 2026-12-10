@@ -114,14 +114,14 @@ export function createMcpServer(rt: Runtime, sessionId: string, opts: { version?
     const { data, images } = stripImage({ tab: tab.id, ...(await tab.observe()) });
     return ok(data, images);
   }));
-  server.registerTool('tab_goto', { title: 'Navigate a tab', description: 'Load a URL in an existing session tab and return the new page state (observe:false returns only url and title). Use tab_open for a new tab.',
-    inputSchema: { tab: z.string().optional().describe('required when the session has more than one tab'), url: z.string().describe('http(s) URL'), observe: z.boolean().default(true) },
+  server.registerTool('tab_goto', { title: 'Navigate a tab', description: 'Load a URL in an existing session tab and return the new page state (observe:false returns only url and title). When the tab already shows exactly this URL the page is reloaded (reloaded:true), so network mocks and fresh state apply; reload:false skips that. Use tab_open for a new tab.',
+    inputSchema: { tab: z.string().optional().describe('required when the session has more than one tab'), url: z.string().describe('http(s) URL'), observe: z.boolean().default(true), reload: z.boolean().default(true).describe('reload when the tab already shows this exact URL') },
     annotations: { openWorldHint: true },
-  }, async ({ tab, url, observe }) => run(async () => {
+  }, async ({ tab, url, observe, reload }) => run(async () => {
     const t = await tabOf(tab);
-    const page = await t.goto(url);
+    const page = await t.goto(url, { reload });
     if (!observe) return ok({ tab: t.id, ...page });
-    const { data, images } = stripImage({ tab: t.id, ...(await t.observe()) });
+    const { data, images } = stripImage({ tab: t.id, ...(page.reloaded && { reloaded: true }), ...(await t.observe()) });
     return ok(data, images);
   }));
   server.registerTool('tab_claim', { title: 'Claim a user tab', description: 'Claim active:true, a tabId from tab_list, or a unique fuzzy url/title lookup. For a specific tab mentioned by the user, pass exact expectedUrl/expectedTitle from its current listing; changed identity fails instead of claiming another tab. Returns page handle and numeric tabId. Claimed user tabs are released by session_finalize.',
@@ -257,7 +257,7 @@ export function createMcpServer(rt: Runtime, sessionId: string, opts: { version?
     const t = await tabOf(tab);
     return ok({ tab: t.id, ...(await t.ime({ target: target as Parameters<Tab['ime']>[0]['target'], text, action })) });
   }));
-  server.registerTool('tab_expect', { title: 'Expect', description: 'Assert what the page must show now. At least one of text / notText / url / title / selector / ref is required (visible:false requires absence, and needs selector or ref). Polls up to timeout seconds; fails with expectation_failed.', inputSchema: { tab: z.string().optional().describe('required when the session has more than one tab'), text: z.string().optional(), notText: z.string().optional(), url: z.string().optional(), title: z.string().optional(), selector: z.string().optional(), ref: z.string().optional(), visible: z.boolean().optional().describe('with selector or ref; false requires absence'), timeout: z.number().default(5) }, annotations: { readOnlyHint: true } }, async ({ tab, timeout, ...what }) => run(async () => { checkExpect(what); const t = await tabOf(tab); return ok({ tab: t.id, ...(await t.expect(what, { timeoutMs: timeout * 1000 })) }); }));
+  server.registerTool('tab_expect', { title: 'Expect', description: 'Assert what the page must show now. At least one of text / notText / url / title / selector / ref is required (visible:false requires absence, and needs selector or ref; enabled:true/false requires every visible match to be enabled/disabled). Polls up to timeout seconds; fails with expectation_failed.', inputSchema: { tab: z.string().optional().describe('required when the session has more than one tab'), text: z.string().optional(), notText: z.string().optional(), url: z.string().optional(), title: z.string().optional(), selector: z.string().optional(), ref: z.string().optional(), visible: z.boolean().optional().describe('with selector or ref; false requires absence'), enabled: z.boolean().optional().describe('with selector or ref: every visible match must be enabled (true) or disabled (false)'), timeout: z.number().default(5) }, annotations: { readOnlyHint: true } }, async ({ tab, timeout, ...what }) => run(async () => { checkExpect(what); const t = await tabOf(tab); return ok({ tab: t.id, ...(await t.expect(what, { timeoutMs: timeout * 1000 })) }); }));
 
   // ── sites ──
   server.registerTool('sites_search', { title: 'Find site capabilities', description: 'No query: list available sites with sample commands. With a task, site, or domain as query: find matching commands. Results include args[{name,type,required,help,default,choices}] for site_run. Do not invent parameters.', inputSchema: { query: z.string().optional().describe('task, site, or domain; omit to browse available sites'), limit: z.number().int().min(1).max(100).default(20) }, annotations: { readOnlyHint: true } }, async ({ query, limit }) => run(async () => query?.trim() ? ok({ results: await api.sites.search(query, limit) }) : ok({ sites: rt.registry.sites().slice(0, limit) })));

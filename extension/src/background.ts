@@ -21,7 +21,7 @@ const CDP_ALLOWLIST = new Set([
   'Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'Input.insertText', 'Input.imeSetComposition', 'Input.dispatchTouchEvent',
   'Page.getLayoutMetrics', 'Page.captureScreenshot', 'Page.getFrameTree', 'Page.handleJavaScriptDialog', 'Page.getNavigationHistory',
   'Runtime.enable', 'Runtime.getHeapUsage',
-  'Emulation.setDeviceMetricsOverride', 'Emulation.clearDeviceMetricsOverride',
+  'Emulation.setDeviceMetricsOverride', 'Emulation.clearDeviceMetricsOverride', 'Emulation.setTouchEmulationEnabled',
   'Network.enable', 'Network.getCookies', 'Performance.getMetrics',
 ]);
 

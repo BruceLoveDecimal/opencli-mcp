@@ -643,6 +643,14 @@ export function check(args: Expectation): CheckResult {
     if (!els.length) { if (wantVisible) failed.push(`${locator} matches nothing`); }
     else if (wantVisible && !els.some((e) => is(e, 'visible'))) failed.push(`${locator} matches but none is visible`);
     else if (!wantVisible && els.some((e) => is(e, 'visible'))) failed.push(`${locator} is still visible`);
+    else if (wantVisible && args.enabled !== undefined) {
+      // every visible match must be in the requested state; a control the engine cannot classify fails explicitly
+      for (const e of els.filter((x) => is(x, 'visible'))) {
+        const st = stateOf(e, 'enabled');
+        if (st.received.startsWith('error:')) { failed.push(`${locator} has no enabled state (${st.received.slice(6)})`); break; }
+        if (st.matches !== args.enabled) { failed.push(`${locator} is ${st.matches ? 'enabled' : 'disabled'}, expected ${args.enabled ? 'enabled' : 'disabled'}`); break; }
+      }
+    }
   }
   return { ok: failed.length === 0, failed, url: location.href, title: document.title };
 }

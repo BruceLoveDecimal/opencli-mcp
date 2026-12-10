@@ -96,6 +96,7 @@ async function resizePage(endpoint: string, url: string, width: number, height: 
 
 async function startSite(): Promise<{ url: string; close: () => Promise<void> }> {
   let flaky = 0;
+  let visits = 0;
   let pending: http.ServerResponse | undefined;
   const server = http.createServer((req, res) => {
     if (req.url === '/pending') { pending = res; res.writeHead(200, { 'content-type': 'text/html' }); res.write('<!doctype html><html><head><title>Loading</title>'); return; }
@@ -122,6 +123,7 @@ async function startSite(): Promise<{ url: string; close: () => Promise<void> }>
       res.writeHead(flaky === 1 ? 503 : 200, { 'content-type': 'application/json' }).end(JSON.stringify({ try: flaky }));
       return;
     }
+    if (req.url === '/visits') { visits += 1; res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>Visits</title><p>document loads=${visits}</p><input aria-label="Prompt" oninput="document.getElementById('send').disabled = !this.value.trim()"><button id="send" disabled>Send</button><div role="button" aria-label="Fake">Fake</div>`); return; }
     if (req.url === '/app') { res.writeHead(200, { 'content-type': 'text/html' }).end(APP); return; }
     if (req.url === '/responsive') { res.writeHead(200, { 'content-type': 'text/html' }).end(RESPONSIVE); return; }
     if (req.url === '/upload') { res.writeHead(200, { 'content-type': 'text/html' }).end(UPLOAD); return; }
@@ -276,13 +278,16 @@ describe.skipIf(!CHROME)('cdp backend', () => {
     await client.connect(transport); cleanup.push(() => client.close());
     expect(parse(await client.callTool({ name: 'tab_open', arguments: { url: site.url } })).ok).toBe(true);
     const resized = parse(await client.callTool({ name: 'browser_viewport', arguments: { width: 360, height: 740, mobile: true } }));
-    expect(resized).toMatchObject({ ok: true, requested: { width: 360, height: 740, mobile: true } });
+    // the reported mobile flag is the applied emulation, and touch emulation makes the page see a coarse pointer
+    expect(resized).toMatchObject({ ok: true, requested: { width: 360, height: 740, mobile: true }, mobile: true, pointerCoarse: true });
+    expect(resized.maxTouchPoints).toBeGreaterThan(0);
+    expect(resized.touchEmulation).toBeUndefined();
     const inspected = parse(await client.callTool({ name: 'browser_viewport', arguments: { action: 'inspect' } }));
     expect(inspected).toMatchObject({ ok: true, width: resized.width, height: resized.height });
     expect(inspected.width).toBeGreaterThan(0);
     expect(inspected.height).toBeGreaterThan(0);
     expect(parse(await client.callTool({ name: 'browser_viewport', arguments: { action: 'inspect' } }))).toMatchObject({ width: inspected.width, height: inspected.height });
-    expect(parse(await client.callTool({ name: 'browser_viewport', arguments: { action: 'reset' } })).ok).toBe(true);
+    expect(parse(await client.callTool({ name: 'browser_viewport', arguments: { action: 'reset' } }))).toMatchObject({ ok: true, pointerCoarse: false });
     expect(parse(await client.callTool({ name: 'browser_ime', arguments: { target: { label: 'Name' }, text: '拼', action: 'compose' } }))).toMatchObject({ ok: true, delivered: true, action: 'compose', state: { value: '拼' } });
     expect(parse(await client.callTool({ name: 'browser_ime', arguments: { target: { label: 'Name' }, text: '音', action: 'commit' } }))).toMatchObject({ ok: true, delivered: true, action: 'commit' });
     expect(parse(await client.callTool({ name: 'network_mock', arguments: { url: '/api/signup', status: 503 } }))).toMatchObject({ ok: true, active: true });
@@ -295,6 +300,34 @@ describe.skipIf(!CHROME)('cdp backend', () => {
     expect(parse(await client.callTool({ name: 'tab_expect', arguments: { text: 'Welcome, Ada', timeout: 3 } })).ok).toBe(true);
     expect(parse(await client.callTool({ name: 'tab_act', arguments: { action: 'click', target: { role: 'link', name: 'Leave' } } })).ok).toBe(true);
     expect(parse(await client.callTool({ name: 'tab_expect', arguments: { url: site.url } })).ok).toBe(true);
+  }, 60_000);
+  it('reloads on tab_goto to the current URL and asserts enabled state in tab_expect', async () => {
+    const site = await startSite(); cleanup.push(site.close);
+    const chrome = await startChrome();
+    cleanup.push(async () => { chrome.proc.kill(); await new Promise((r) => chrome.proc.once('exit', r)); fs.rmSync(chrome.profile, { recursive: true, force: true, maxRetries: 5 }); });
+    const transport = new StdioClientTransport({ command: process.execPath, args: ['--import', 'tsx', path.resolve('src/main.ts'), 'cdp', '--endpoint', chrome.endpoint, '--allow-origin', site.url], stderr: 'ignore' });
+    const client = new Client({ name: 'goto-expect-test', version: '1' }, { capabilities: {} });
+    await client.connect(transport); cleanup.push(() => client.close());
+    const url = `${site.url}/visits`;
+    expect(parse(await client.callTool({ name: 'tab_open', arguments: { url } })).ok).toBe(true);
+    expect(parse(await client.callTool({ name: 'tab_expect', arguments: { text: 'document loads=1' } })).ok).toBe(true);
+    // same URL: a real reload, flagged in the result (observe:false and observe:true)
+    expect(parse(await client.callTool({ name: 'tab_goto', arguments: { url, observe: false } }))).toMatchObject({ ok: true, reloaded: true });
+    expect(parse(await client.callTool({ name: 'tab_expect', arguments: { text: 'document loads=2', timeout: 3 } })).ok).toBe(true);
+    expect(parse(await client.callTool({ name: 'tab_goto', arguments: { url } }))).toMatchObject({ ok: true, reloaded: true });
+    expect(parse(await client.callTool({ name: 'tab_expect', arguments: { text: 'document loads=3', timeout: 3 } })).ok).toBe(true);
+    // reload:false keeps the old no-op
+    expect(parse(await client.callTool({ name: 'tab_goto', arguments: { url, observe: false, reload: false } })).reloaded).toBeUndefined();
+    expect(parse(await client.callTool({ name: 'tab_expect', arguments: { text: 'document loads=3', timeout: 1 } })).ok).toBe(true);
+
+    expect(parse(await client.callTool({ name: 'tab_expect', arguments: { selector: '#send', enabled: false, timeout: 1 } })).ok).toBe(true);
+    const wrong = parse(await client.callTool({ name: 'tab_expect', arguments: { selector: '#send', enabled: true, timeout: 1 } }));
+    expect(wrong).toMatchObject({ ok: false, error: { code: 'expectation_failed' } });
+    expect(JSON.stringify(wrong)).toContain('is disabled, expected enabled');
+    await client.callTool({ name: 'tab_act', arguments: { action: 'fill', target: { label: 'Prompt' }, value: 'hi' } });
+    expect(parse(await client.callTool({ name: 'tab_expect', arguments: { selector: '#send', enabled: true, timeout: 2 } })).ok).toBe(true);
+    const invalid = parse(await client.callTool({ name: 'tab_expect', arguments: { text: 'document', enabled: true } }));
+    expect(invalid).toMatchObject({ ok: false, error: { code: 'invalid_args' } });
   }, 60_000);
   afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
