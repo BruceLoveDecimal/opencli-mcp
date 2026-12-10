@@ -3,9 +3,11 @@
  * instead of inside Chrome. The host drives it with the same commands it sends the extension; this module answers
  * them in-process (see src/host/cdp-bridge.ts).
  *
- * Differences from the extension: the browser is the caller's (a headless Chrome, an app's embedded view), not the
- * user's, so there are no user tabs to list or claim, no tab groups, no cursor overlay and no visibility toggle. Every
- * tab a session touches is its own; finalize closes agent-opened tabs. A page endpoint has exactly one page, which
+ * Differences from the extension: the browser is the caller's (a headless Chrome, an app's embedded view, a Chrome
+ * started with --remote-debugging-port), so there are no tab groups, no cursor overlay and no visibility toggle. On a
+ * browser endpoint, http(s) tabs no session holds are "user tabs": tab_list {user:true} lists them and tab_claim adopts
+ * one by tabId or url/title (there is no focused window, so not {active:true}). Finalize closes agent-opened tabs and
+ * releases claimed ones. A page endpoint has exactly one page, which
  * `tabs new` adopts (and navigates) instead of opening another.
  */
 import type { BrowserEvent, BrowserFeature, Command, Result } from '../../../src/protocol.js';
@@ -195,7 +197,8 @@ export async function startCdpBackend(opts: CdpBackendOptions): Promise<CdpBacke
     for (const l of [...s.leases.values()]) {
       const status = keepByTab.get(l.tabId) ?? l.mark;
       try {
-        const r = await endTab(s, l.tabId, status ? 'release' : 'close');
+        // a claimed tab was open before this session: hand it back, never close it
+        const r = await endTab(s, l.tabId, status || l.origin === 'user' ? 'release' : 'close');
         (r.closed ? closed : kept).push(r.page);
       } catch (error) { failed.push({ page: String(l.tabId), reason: error instanceof Error ? error.message : String(error) }); }
     }
@@ -265,6 +268,51 @@ export async function startCdpBackend(opts: CdpBackendOptions): Promise<CdpBacke
     const message = e?.message ?? String(err);
     const code = e?.code ?? (/No tab with id|no longer exists/i.test(message) ? 'stale_page' : 'command_failed');
     return { id, ok: false, error: message, errorCode: code, errorHint: e?.hint, ...(e?.dialog ? { data: { dialog: e.dialog } } : {}) };
+  }
+
+  const isHttp = (url?: string): boolean => !!url && (url.startsWith('http://') || url.startsWith('https://'));
+
+  /** Tabs of a browser endpoint that no session holds. */
+  function listUserTabs(options: { query?: string; limit?: number; all?: boolean } = {}): Array<{ tabId: number; title?: string; url?: string; windowId: number; active: boolean }> {
+    if (mode === 'page') return [];
+    const query = options.query?.trim().toLowerCase();
+    const limit = Math.min(100, Math.max(1, options.limit ?? 20));
+    return [...shim.tabs.values()]
+      .filter((t) => isHttp(t.url) && !ownerOf(t.id))
+      .filter((t) => !query || t.title.toLowerCase().includes(query) || t.url.toLowerCase().includes(query))
+      .slice(0, options.all ? undefined : limit)
+      .map((t) => ({ tabId: t.id, title: t.title, url: t.url, windowId: 0, active: false }));
+  }
+
+  /** Adopt a user tab into the session, with the extension's lookup and identity rules. */
+  async function claimUserTab(s: Session, claim: NonNullable<Command['claim']>): Promise<{ tabId: number; page: string; url: string; title: string }> {
+    if (mode === 'page') throw new BackendError('not_supported', 'A page endpoint has one page and no user tabs', 'Use tab_open; site commands share the page.');
+    if (claim.active) throw new BackendError('not_supported', 'A CDP endpoint has no focused window to take the active tab from', 'List user tabs with tab_list {user:true} and claim by tabId.');
+    if (claim.tabId !== undefined && (claim.url !== undefined || claim.title !== undefined)) throw new BackendError('invalid_args', 'url/title are for lookup without tabId', 'Use expectedUrl/expectedTitle to verify the selected tab exactly.');
+    const urlOk = (u?: string) => claim.url === undefined || (u !== undefined && (u === claim.url || u.startsWith(claim.url)));
+    const titleOk = (t?: string) => claim.title === undefined || (t !== undefined && t.toLowerCase().includes(claim.title.toLowerCase()));
+    let tab: ShimTab | undefined;
+    if (claim.tabId === undefined) {
+      if (claim.url === undefined && claim.title === undefined) throw new BackendError('claim_not_allowed', 'claim needs a tabId or a url/title to find the tab', 'List user tabs with tab_list {user:true} first.');
+      const candidates = listUserTabs({ all: true }).filter((t) => urlOk(t.url) && titleOk(t.title));
+      if (candidates.length === 0) throw new BackendError('claim_not_found', `no user tab matches ${JSON.stringify({ url: claim.url, title: claim.title })}`, 'List user tabs and claim by tabId.');
+      if (candidates.length > 1) throw new BackendError('claim_ambiguous', `${candidates.length} user tabs match; claim by tabId: ${candidates.map((c) => `${c.tabId} "${c.title}" ${c.url}`).join('; ')}`, 'Pass the tabId of the intended tab.');
+      tab = shim.tabs.get(candidates[0].tabId);
+    } else {
+      tab = shim.tabs.get(claim.tabId);
+    }
+    if (!tab) throw new BackendError('claim_identity_mismatch', `Tab ${claim.tabId ?? ''} no longer exists`, 'List user tabs again and claim a current one.');
+    if ((claim.expectedUrl !== undefined && tab.url !== claim.expectedUrl) || (claim.expectedTitle !== undefined && tab.title !== claim.expectedTitle)) throw new BackendError('claim_identity_mismatch', `Tab ${tab.id} changed (now "${tab.title}" ${tab.url})`, 'List user tabs again and use the current URL/title, or claim by tabId alone.');
+    if (!isHttp(tab.url)) throw new BackendError('claim_not_allowed', 'Only http(s) tabs can be claimed');
+    if (!allows(tab.url)) throw new BackendError('claim_not_allowed', `${originOf(tab.url)} is not an allowed origin for this browser`);
+    const owner = ownerOf(tab.id);
+    if (owner && owner !== s) throw new BackendError('already_claimed', `Tab ${tab.id} belongs to session ${owner.key}`);
+    await guardTab(tab);
+    await executor.ensureAttached(tab.id, s.surface === 'browser');
+    s.leases.set(tab.id, { tabId: tab.id, origin: 'user', mark: null });
+    s.preferredTabId = tab.id;
+    emit({ kind: 'tab_acquired', session: s.key, page: tab.targetId, tabId: tab.id, url: tab.url, title: tab.title, origin: 'user' });
+    return { tabId: tab.id, page: tab.targetId, url: tab.url, title: tab.title };
   }
 
   const unsupported = (id: string, what: string): Result => ({ id, ok: false, error: `${what} is not available with a CDP endpoint`, errorCode: 'not_supported', errorHint: 'This browser is not the user\'s Chrome: open tabs with tab_open instead.' });
@@ -402,8 +450,12 @@ export async function startCdpBackend(opts: CdpBackendOptions): Promise<CdpBacke
         }
         case 'cursor': { const tabId = await resolveTab(s, cmd.page); return pageScoped(cmd.id, tabId, { arrived: false }); }
         case 'visibility': return { id: cmd.id, ok: true, data: { visible: false } };
-        case 'user-tabs': return { id: cmd.id, ok: true, data: [] };
-        case 'claim': return unsupported(cmd.id, 'Claiming a user tab');
+        case 'user-tabs': return { id: cmd.id, ok: true, data: listUserTabs({ query: cmd.query, limit: cmd.limit }) };
+        case 'claim': {
+          if (!cmd.claim) return { id: cmd.id, ok: false, error: 'Missing claim' };
+          const r = await claimUserTab(s, cmd.claim);
+          return { id: cmd.id, ok: true, page: r.page, data: { url: r.url, title: r.title, tabId: r.tabId } };
+        }
         case 'close-user-tabs': return unsupported(cmd.id, 'Closing user tabs');
         case 'wait-download': { const tabId = await resolveTab(s, cmd.page); return pageScoped(cmd.id, tabId, await executor.waitForDownload(tabId, cmd.afterSequence!, cmd.timeoutMs)); }
         default: return { id: cmd.id, ok: false, error: `Unknown action: ${String(cmd.action)}`, errorCode: 'unknown_action' };

@@ -67,7 +67,7 @@ opencli-mcp cdp --endpoint http://127.0.0.1:9222 --allow-origin https://staging.
 - `--allow-origin` (comma-separated) blocks main-frame navigation to any other origin in the browser itself; the page stays where it was. Without it every http(s) origin is allowed.
 - `--launch` (instead of `--endpoint`) starts a headless Chrome of its own: a throwaway profile, the debugging port bound to 127.0.0.1, and the browser killed and its profile removed when the server exits. The binary is `--chrome <path>`, else `CHROME_PATH`, else a usual Chrome or Chromium install.
 
-There are no user tabs to list or claim, no tab groups, no cursor overlay, and download completion (`tab_download_wait`) is not tracked. One process serves one MCP client and one endpoint.
+With a browser endpoint, http(s) tabs no session holds count as user tabs: `tab_list {user:true}` lists them and `tab_claim` adopts one by `tabId` or `url`/`title` (not `active:true`: there is no focused window). Finalize releases a claimed tab rather than closing it. A page endpoint has no user tabs. There are no tab groups, no cursor overlay, and download completion (`tab_download_wait`) is not tracked. One process serves one MCP client and one endpoint.
 
 ## OpenCode
 
