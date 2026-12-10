@@ -143,12 +143,18 @@ export function checkActInput(input: ActToolInput): { target?: Target; to?: Targ
 
 const EXPECT_KEYS = ['text', 'notText', 'url', 'title', 'selector', 'ref'] as const;
 
-export function checkExpect(what: { text?: string; notText?: string; url?: string; title?: string; selector?: string; ref?: string; visible?: boolean }): void {
+export function checkExpect(what: { text?: string; notText?: string; url?: string; title?: string; selector?: string; ref?: string; visible?: boolean; enabled?: boolean }): void {
   const has = EXPECT_KEYS.some((k) => what[k] !== undefined && what[k] !== '');
   if (!has) {
     throw new ActionError('invalid_args', 'tab_expect needs at least one of text, notText, url, title, selector, ref.', 'An empty expect succeeds without looking at the page.', { details: { expected: { oneOf: [...EXPECT_KEYS] } } });
   }
   if (what.visible !== undefined && !what.selector && !what.ref) {
     throw new ActionError('invalid_args', 'visible requires selector or ref.', 'visible does not apply to text, url, or title checks.', { details: { expected: { visible: 'boolean', with: 'selector or ref' } } });
+  }
+  if (what.enabled !== undefined && !what.selector && !what.ref) {
+    throw new ActionError('invalid_args', 'enabled requires selector or ref.', 'enabled checks a control\'s disabled state; target it with selector or ref.', { details: { expected: { enabled: 'boolean', with: 'selector or ref' } } });
+  }
+  if (what.enabled !== undefined && what.visible === false) {
+    throw new ActionError('invalid_args', 'enabled cannot be combined with visible:false.', 'visible:false asserts absence; an absent control has no enabled state.', { details: { expected: { enabled: 'boolean', visible: 'true or omitted' } } });
   }
 }

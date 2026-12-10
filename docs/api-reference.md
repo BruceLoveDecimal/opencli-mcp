@@ -46,7 +46,7 @@ class Browser {
 class Tab {
   tabId?: number; // Numeric Chrome tab id when claimed from a user tab; `id` is the session page handle.
   id: string;
-  goto(url: string, opts?: { waitUntil?: "load" | "none"; settleMs?: number; }): Promise<{ url: string | null; title: string | null; }>;
+  goto(url: string, opts?: { waitUntil?: "load" | "none"; settleMs?: number; reload?: boolean; }): Promise<{ url: string | null; title: string | null; reloaded?: true; }>; // Load `url` in this tab. When the tab already shows exactly this URL the backends treat navigation as a no-op, which would leave stale state (and skip any network mock set since the last load), so the page is reloaded instead and the result carries `reloaded: true`. Pass `reload: false` to keep the old no-op behaviour.
   url(): Promise<string | null>;
   title(): Promise<string | null>;
   back(): Promise<void>;
@@ -57,7 +57,7 @@ class Tab {
   observe(opts?: ObserveOptions): Promise<{ url: string | null; title: string | null; state?: string; snapshotId?: string; diff?: boolean; changed?: { added: number; removed: number; changed?: number; }; image?: ImageValue; }>;
   screenshot(opts?: { fullPage?: boolean; annotate?: boolean; format?: "png" | "jpeg"; quality?: number; }): Promise<ImageValue>;
   inspectViewport(): Promise<Record<string, unknown>>;
-  viewport(opts: { width: number; height: number; mobile?: boolean; }): Promise<Record<string, unknown>>;
+  viewport(opts: { width: number; height: number; mobile?: boolean; }): Promise<Record<string, unknown>>; // mobile:true sets Chrome's mobile metrics and enables touch emulation, so `(pointer: coarse)` and touch events match a phone. `mobile` in the result is the emulation actually applied; `pointerCoarse` / `maxTouchPoints` are what the page now observes (they stay false/0 if the backend refused touch emulation — see `touchEmulation`).
   resetViewport(): Promise<Record<string, unknown>>;
   ime(opts: { target: Target; text: string; action: "compose" | "commit" | "cancel"; }): Promise<Record<string, unknown>>; // Drive Chrome's composition path instead of synthesizing an Enter key during IME candidate selection.
   find(target: (Target & { limit?: number; }) | { query: string; limit?: number; }): Promise<FindResult | ElementAtResult | QueryFindResult>;
@@ -131,7 +131,7 @@ interface ElementAtResult { matches_n: number; entries: FindEntry[] }
 
 interface ReadTextResult { readId: string; text: string; complete: boolean; reason?: 'budget' | 'scan_limit' | 'unbounded' | 'stale'; chars: number; start: number; nextStart?: number }
 
-interface Expectation { text?: string; notText?: string; selector?: string; ref?: string; url?: string; title?: string; visible?: boolean }
+interface Expectation { text?: string; notText?: string; selector?: string; ref?: string; url?: string; title?: string; visible?: boolean; enabled?: boolean }
 
 interface CheckResult { ok: boolean; failed: string[]; url: string; title: string }
 
