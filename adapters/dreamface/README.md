@@ -96,15 +96,17 @@ touches the page. Without `route` it returns the overview; with `route` (e.g. `/
 submit buttons and traps of that subtree.
 
 ```
-[studio] logged-in creation app (sidebar shell)          [seo] Nuxt marketing site (/ and /zh)
-/home ─┬─ /home?type=price (pricing overlay)             / ─┬─ /ai-tools
-       ├─ /canvas ── /canvas?projectId=<id>                 ├─ /tools/<slug>            (marketing only)
-       ├─ /i-want            (sidebar "Agent")              ├─ /ai-video/<slug> …       (embedded tool, ⚠ samples)
-       ├─ /avatar ── /avatar-bulk                           ├─ /models/<slug>           (embedded tool)
-       ├─ /video                                            ├─ /gallery ── /image-templates/<slug>
-       ├─ /image                                            └─ /blogpage ── /blog/<slug> (no /zh)
+[studio] creation app (sidebar shell)                    [seo] Nuxt marketing site (/ and /zh)
+/home ─┬─ /zh/home  (Chinese browsers land here)          / ─┬─ /ai-tools
+       ├─ /home?type=price (pricing overlay)                 ├─ /tools/<slug>            (marketing only)
+       ├─ /canvas ── /canvas?projectId=<id>                  ├─ /ai-video/<slug> …       (embedded tool, ⚠ samples)
+       ├─ /i-want            (URL only; H5 bottom "Agent")   ├─ /models/<slug>           (embedded tool)
+       ├─ /avatar ── /avatar-bulk                            ├─ /gallery ── /image-templates/<slug>
+       ├─ /video                                             └─ /blogpage ── /blog/<slug> (no /zh)
+       ├─ /image             (URL or "Popular Tools")
        ├─ /all-tools ── /apps/<slug> × 15  (⚠ photo-enhance, background-remover,
        │                                    image-detector, translate run without Create)
+       ├─ /apps/social-media-tools · /apps/avatar-livestream · /apps/ai-website-builder  (sidebar "Apps")
        └─ /creation          (sidebar "Creations"; /creations is a 404)
 ```
 
@@ -127,6 +129,10 @@ image + all tools + creations; the SEO site), and write down what you see:
    (see the `one-click-samples` and `tour-submits` traps). Check `credits` and `works` before and after a walk; if
    either changed, find the click that did it and add it to `TRAPS`.
 6. Update `ROUTES` / `TRAPS` / `COMMANDS` and `VERIFIED`, and redraw the tree above if routes were added or moved.
+
+### Logged-out walk 2026-12-11
+
+The studio was redesigned: the sidebar now reads "Explore" / "Creative Tools" (Avatar Video, AI Video, All Tools, Creations) / "Apps" (Avatar Livestream, Social Media Tools, AI Website Builder) / "Enterprise Service" (API) and no longer lists Canvas, Agent or Image, which are opened by URL. Three new studio pages exist under `/apps/`. Studio routes also accept a `/zh` prefix, and a Chinese browser is redirected from `/home` and `/` to `/zh/home` and `/zh`, switching accessible names to Chinese (`language-redirect` trap). A promo carousel can cover `/home` on first load (`promo-dialog` trap). The login dialog was a single email + password form again; login still accepts both forms. The SEO header is now "AI Tools" / "Features" / "Pricing" / "Download" / language / "API" / "Log In/Sign Up". Logged-in details were not rechecked.
 
 ### Targeted verification 2026-10-15
 
