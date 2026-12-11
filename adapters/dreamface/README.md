@@ -8,7 +8,7 @@ site's own API from the logged-in page (`_shared.js`), so they need a browser pr
   solves it: with `captcha_wait_sec` it waits for a person to complete the check in the same page, without it fails
   with `captcha_required`. Already signed in to the same account, it returns at once without touching the form.
 - **Read**: `whoami`, `credits`, `works`, `work`, `projects`, `conversation`, `generation-wait`, `avatars`, `voices`, `image-models`,
-  `agent-models`, `agent-tools`, `sitemap`, `chat-history`, `skill-list`, `model-catalog`, `interaction-state`,
+  `agent-models`, `agent-tools`, `sitemap`, `structure-drift`, `chat-history`, `skill-list`, `model-catalog`, `interaction-state`,
   `attachment-inspect`, `canvas-nodes`, `media-probe`, `media-inspect`.
 - **Write** (spend credits or the free daily uses): `agent-chat`, `agent-image`, `agent-video`, `ai-image`, `ai-video`,
   `avatar-video`, `chat-turn`, `interaction-action`. Other writes: `chat-stop`, `attachment-upload` (selects files but never sends),
@@ -112,6 +112,40 @@ submit buttons and traps of that subtree.
 
 The data lives in `_sitemap.js` (`LAYERS`, `ROUTES`, `TRAPS`, `COMMANDS`); the tree above is `tree()` drawn by hand
 for readers of this file. `sitemap` renders the real one from `ROUTES`.
+
+## Detecting site changes
+
+`structure-drift` notices when the site changed under the map, without a person walking it. For each sitemap route
+without a placeholder it opens the page (never clicks), waits until the page stops rendering, and takes a
+fingerprint with `tab.structure()`:
+
+- `controls`: interactive elements, headings and dialogs as `role "name"`, each once (a feed of 20 cards and one of 18
+  look the same); digits in names fold to `#`;
+- `links`: link targets (same-origin as path + query);
+- `requests`: `host/path` of the fetch / XHR calls made while loading, ids folded to `:id`, files left out.
+
+User content (long names, links to single works, projects, templates and blog posts) and requests to other hosts are
+dropped (`IGNORE` in `structure-drift.js`). Requests are recorded but compared only with `compare_requests: true`:
+which background calls fire while a page loads (login reporting, payment state) varies from visit to visit. A studio
+page showing fewer than 5 controls has not rendered; it is reloaded once and otherwise listed in `failed`, never
+reported as "everything removed". A route that differs from the baseline is loaded a second time and only changes seen
+both times are reported; a snapshot likewise keeps only what two loads agree on. The default `mode: diff` compares every route with `BASELINE` in `_structure.js` and returns
+`changed_routes` — `- control button "Canvas"` (gone), `+ link /apps/social-media-tools` (new), `~ control button
+"Generate" → button "Create"` (renamed) — plus `unmapped_routes`: paths linked from studio pages that the sitemap does
+not list (`<slug>` placeholders match any segment; the marketing site's links to blog posts and templates are content
+and are not collected). It warns when the baseline was taken in another login state or browser language, since both
+change every name. The stored baseline was taken 2026-12-11 on testm, logged in, browser language zh-CN.
+
+A full run takes a few minutes. Each call stops starting new routes after `budget_sec` (default 25; a route may take 30 more, so a call stays under the usual 60 s MCP limit)
+and returns `next_start`; call again with `start: next_start` until it is `null`. A page that does not answer within
+30 s is listed in `failed` and ends that call early; retry it alone with `route`. In CDP mode on 2026-12-11 about one
+route in five stalled this way (the adapter tab stopped answering any CDP command for up to a minute, on different
+routes each run); a stall is a tooling problem, not a site change. Run it logged in, with the same
+browser language as the baseline, on a schedule and after each front-end deploy.
+
+When a change is real, update the map (below) and take a new baseline: run `mode: snapshot` over all pages, merge the
+`snapshot.routes` of every page into one object and write it as `BASELINE` in `_structure.js`. Review that diff like
+code; it is the record of what the pages looked like.
 
 ## Updating the map (depth-first walk)
 

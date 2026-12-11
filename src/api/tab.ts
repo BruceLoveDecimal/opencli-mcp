@@ -13,6 +13,7 @@ import type { DialogInfo, DownloadWaitResult, FrameStep } from '../protocol.js';
 import type { SessionContext } from './context.js';
 import { pageRequest, type PageRequestOptions, type PageResponse } from './page-request.js';
 import { inspectUploadFiles } from './upload-files.js';
+import { parseAriaStructure, normalizeRequest, filterStructure, structureDiff, REQUESTS_JS, type PageStructure, type StructureDiff, type StructureKind } from './structure.js';
 
 /** Same document address: default ports and a bare trailing "/" path are ignored; query and hash must match. */
 export function sameDocumentUrl(a: string, b: string): boolean {
@@ -155,6 +156,31 @@ export class Tab {
       }
       if (mode === 'screenshot' || mode === 'both') out.image = await this.screenshotOn(page, { annotate: opts.annotate, fullPage: opts.fullPage });
       return out;
+    });
+  }
+
+  /**
+   * The page's structure fingerprint: controls by role + name, link targets and the API endpoints it has called
+   * (see structure.ts). Store one as a baseline; pass it back as `baseline` to get what changed. `ignore` patterns
+   * (regex sources) drop volatile items such as user content from both sides.
+   */
+  async structure(opts: { ignore?: string[]; baseline?: PageStructure; /** network cursor taken before loading the page (`network.cursor()` after `network.start()`): its fetch/XHR requests are included */ requestsAfter?: number; /** keep only requests to these hosts (e.g. the site's own API), dropping trackers */ requestHosts?: string[]; /** what the diff compares; default everything */ compare?: StructureKind[] } = {}): Promise<{ structure: PageStructure; diff?: StructureDiff }> {
+    return this.use(async (page) => {
+      const ready = await page.evaluate<boolean>('Boolean(document.body)');
+      if (!ready) throw new ActionError('page_not_ready', 'The document body has not arrived yet.', 'Wait and call structure() again.');
+      const { url, title } = await this.info(page);
+      const aria = String(await page.pageCall('aria', { viewport: false }));
+      // Resource Timing keeps only the first 250 entries, which script chunks can fill; the session's capture does not
+      const urls = await page.evaluate<string[]>(REQUESTS_JS).catch(() => [] as string[]);
+      const all = Array.isArray(urls) ? urls.map(String) : [];
+      if (opts.requestsAfter !== undefined) {
+        await this.harvest(page);
+        for (const e of this.ctx.state.netLog.get(this.id)?.entries ?? []) if (e.seq > opts.requestsAfter && /^(fetch|xhr|eventsource)$/i.test(String(e.resourceType ?? ''))) all.push(String(e.url ?? ''));
+      }
+      const hosts = opts.requestHosts;
+      const requests = [...new Set(all.map((u) => normalizeRequest(u)).filter((r): r is string => Boolean(r) && (!hosts || hosts.some((h) => r!.startsWith(`${h}/`)))))].sort();
+      const structure = filterStructure({ url, title: title ?? '', ...parseAriaStructure(aria, url), requests }, opts.ignore);
+      return opts.baseline ? { structure, diff: structureDiff(opts.baseline, structure, opts.ignore, opts.compare) } : { structure };
     });
   }
 
@@ -335,6 +361,8 @@ export class Tab {
     start: async (pattern = ''): Promise<boolean> => this.use((p) => p.startNetworkCapture(pattern)),
     mock: async (spec: import('../protocol.js').NetworkMockSpec): Promise<unknown> => this.use((p) => p.networkMock(spec)),
     clearMock: async (): Promise<unknown> => this.use((p) => p.networkMock()),
+    /** The sequence of the newest captured request; pass it later as `afterSequence` to read only what came after. */
+    cursor: async (): Promise<number> => this.use(async (p) => { await this.harvest(p); return this.ctx.state.netLog.get(this.id)?.seq ?? 0; }),
     list: async (opts: { filter?: string; limit?: number; afterSequence?: number } = {}): Promise<{ cursor: number; entries: Record<string, unknown>[]; hasMore: boolean }> => {
       const raw = await this.network.read({ pattern: opts.filter, limit: opts.limit ?? 30, afterSequence: opts.afterSequence });
       return { ...raw, entries: (raw.entries as Array<Record<string, unknown> & { seq: number }>).map(networkSummary) };
