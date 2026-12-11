@@ -17,7 +17,7 @@ describe('dreamface regression suite', () => {
     const commands = fs.readdirSync(dir)
       .filter((file) => file.endsWith('.js') && !file.startsWith('_'))
       .map((file) => file.slice(0, -3))
-      .filter((command) => !['login', 'sitemap', 'attachment-upload', 'attachment-inspect', 'agent-settings', 'media-probe', 'media-inspect'].includes(command));
+      .filter((command) => !['login', 'sitemap', 'structure-drift', 'attachment-upload', 'attachment-inspect', 'agent-settings', 'media-probe', 'media-inspect'].includes(command));
     expect(commands.filter((command) => !covered.has(command))).toEqual([]);
   });
 });

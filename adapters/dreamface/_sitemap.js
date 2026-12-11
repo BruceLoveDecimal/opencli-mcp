@@ -267,6 +267,7 @@ export const COMMANDS = [
   { command: 'media-probe', routes: ['/i-want', '/creation', '/canvas?projectId=<id>'], page: 'actual image/audio/video resource', note: 'read: downloads bytes and decodes; HTTP 200 is insufficient; video can-play is not full playback' },
   { command: 'media-inspect', routes: ['/i-want', '/creation', '/canvas?projectId=<id>'], page: 'up to 8 actual media resources in one call', note: 'read: independent rows; interrupted downloads resume with Range; video can-play is not full playback' },
   { command: 'sitemap', routes: [], page: 'this map', note: 'read; does not touch the page' },
+  { command: 'structure-drift', routes: [], page: 'every route of this map without a placeholder', note: 'read; opens pages without clicking and compares their structure (controls, links, API calls) with the stored baseline' },
 ];
 
 /** The route tree as text; `routes` (default all) is drawn from its topmost members down. */

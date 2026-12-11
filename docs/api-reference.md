@@ -55,6 +55,7 @@ class Tab {
   close(): Promise<void>; // Close this tab, whether it was opened or claimed by this session.
   release(): Promise<void>; // Keep this tab open and give up this session's control of it.
   observe(opts?: ObserveOptions): Promise<{ url: string | null; title: string | null; state?: string; snapshotId?: string; diff?: boolean; changed?: { added: number; removed: number; changed?: number; }; image?: ImageValue; }>;
+  structure(opts?: { ignore?: Array<string>; baseline?: PageStructure; requestsAfter?: number; requestHosts?: Array<string>; compare?: Array<StructureKind>; }): Promise<{ structure: PageStructure; diff?: StructureDiff; }>; // The page's structure fingerprint: controls by role + name, link targets and the API endpoints it has called (see structure.ts). Store one as a baseline; pass it back as `baseline` to get what changed. `ignore` patterns (regex sources) drop volatile items such as user content from both sides.
   screenshot(opts?: { fullPage?: boolean; annotate?: boolean; format?: "png" | "jpeg"; quality?: number; }): Promise<ImageValue>;
   inspectViewport(): Promise<Record<string, unknown>>;
   viewport(opts: { width: number; height: number; mobile?: boolean; }): Promise<Record<string, unknown>>; // mobile:true sets Chrome's mobile metrics and enables touch emulation, so `(pointer: coarse)` and touch events match a phone. `mobile` in the result is the emulation actually applied; `pointerCoarse` / `maxTouchPoints` are what the page now observes (they stay false/0 if the backend refused touch emulation — see `touchEmulation`).
@@ -81,6 +82,7 @@ class Tab {
     start(pattern?: string): Promise<boolean>;
     mock(spec: NetworkMockSpec): Promise<unknown>;
     clearMock(): Promise<unknown>;
+    cursor(): Promise<number>; // The sequence of the newest captured request; pass it later as `afterSequence` to read only what came after.
     list(opts?: { filter?: string; limit?: number; afterSequence?: number; }): Promise<{ cursor: number; entries: Array<Record<string, unknown>>; hasMore: boolean; }>;
     detail(opts: { seq?: number; requestId?: string; part?: "request" | "response"; start?: number; maxChars?: number; }): Promise<Record<string, unknown>>;
     read(opts?: { pattern?: string; limit?: number; includeStatic?: boolean; afterSequence?: number; }): Promise<{ cursor: number; entries: Array<unknown>; hasMore: boolean; }>; // Cursor-paged read: pass `afterSequence` from the previous result to get only new requests. Returns network rows only; endpoint candidates come from the explicit `recon.discover(tab)` (not a hidden side effect of reading).
