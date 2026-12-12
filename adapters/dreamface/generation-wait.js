@@ -13,9 +13,9 @@ export default defineAdapter({
     { name: 'conversation_id', type: 'string', help: 'Canvas conversation id from this submission' },
     { name: 'message_id', type: 'string', help: 'Exact assistant message id for this submitted turn; never use the latest message of an old project' },
     { name: 'count', type: 'int', default: 1, min: 1, max: 4, help: 'Minimum number of readable media items to await; observed_count reports extra candidates' },
-    { name: 'timeout_sec', type: 'int', default: 45, min: 1, max: 180, help: 'Keep below your MCP client\'s request timeout (often 60s); a pending result is safe to read again' },
+    { name: 'timeout_sec', type: 'int', default: 45, min: 0, max: 180, help: '0 reads once without sleeping (a host that polls itself, e.g. the site.json poll role); otherwise keep below your MCP client\'s request timeout (often 60s). A pending result is safe to read again' },
     ORIGIN_ARG,
   ],
-  result: { kind: 'value', description: 'artifact_available, pending or failed; exact handle, media readability, and separately reported terminal state', fields: { status: 'string', terminal: 'string', handle: 'object', media: 'media[]' } },
+  result: { kind: 'value', description: 'artifact_available, pending or failed; exact handle, media readability, and separately reported terminal state', fields: { status: 'string', state: 'pending | done | failed', terminal: 'string', handle: 'object', job: '{ kind, handle }', retryAfterSec: 'number', media: 'media[]' } },
   async run({ tab, args }) { return waitForGeneration(tab, siteOrigin(args), args, args.timeout_sec ?? 45); },
 });

@@ -196,8 +196,12 @@ async function submittedTurn(tab, origin, s, project, message, deadline) {
 async function runMediaTurn(tab, origin, s, project, { launch, run, message, kind, count, deadline }) {
   let turn = null;
   let state = { done: false, error: null };
+  // Host job contract (site.json roles.poll): a turn whose assistant message is known can be read again with
+  // generation-wait; `generated` still needs that read to prove the media is readable, so it stays pending.
+  const jobState = (status) => (status === 'no_media' ? 'failed' : status === 'command_outcome_unknown' ? 'unknown' : 'pending');
   const result = (status, readError) => ({
-    status, terminal: state.done && !state.error ? 'done' : 'unconfirmed',
+    status, state: jobState(status), terminal: state.done && !state.error ? 'done' : 'unconfirmed',
+    ...(turn?.id && { job: { kind, handle: { kind, project_id: project.id, conversation_id: project.conversation_id, message_id: turn.id, count } } }),
     project_id: project.id, conversation_id: project.conversation_id,
     ...(turn?.user_message_id && { user_message_id: turn.user_message_id }),
     answer: turn?.content || '', images: turn?.images || [], videos: turn?.videos || [], audios: turn?.audios || [],
@@ -321,4 +325,42 @@ export function workRow(work, detail = null) {
 export async function templateConfig(tab, origin, s) {
   const data = await api(tab, origin, s, '/dw-server/sys_config/query/template_config');
   try { return JSON.parse(data?.value || '{}'); } catch { return {}; }
+}
+
+/** Dialogs that are not the login form: promotion carousels and notices the site opens on its own, some seconds after
+ * load, whose masks intercept clicks on whatever is underneath (including the login dialog). */
+const OTHER_DIALOG = '[role=dialog]:not(:has(input[name=email], input[name=password]))';
+
+/** Close the site's own popups: each one's close button first, Escape otherwise. Waits up to `waitMs` for one that
+ * opens late (the home page carousel opens about 4.5s after load). Returns the popups closed and any left open. */
+export async function closeOverlays(tab, { waitMs = 0, rounds = 4 } = {}) {
+  const read = `(() => [...document.querySelectorAll(${JSON.stringify(OTHER_DIALOG)})]
+    .filter((d) => d.dataset.state !== 'closed')
+    .map((d) => (d.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 80)))()`;
+  const closed = [];
+  const until = Date.now() + waitMs;
+  let open = await tab.evaluate(read);
+  while (!open.length && Date.now() < until) {
+    await sleep(Math.min(500, until - Date.now()));
+    open = await tab.evaluate(read);
+  }
+  for (let i = 0; i < rounds && open.length; i++) {
+    const close = { selector: `${OTHER_DIALOG} button[class*="close" i]` };
+    // A popup still animating in (or stacked over the login dialog) can fail the real click's hit test; the close
+    // button's own click handler is the same action, so fall back to a DOM click, then to Escape on the popup.
+    const clicked = (method) => tab.act({ action: 'click', target: close, timeoutMs: 3000, ...(method && { method }) }).then(() => true, () => false);
+    if (!(await clicked()) && !(await clicked('dom'))) {
+      await tab.act({ action: 'press', value: 'Escape', target: { selector: OTHER_DIALOG } }).catch(() => {});
+    }
+    await sleep(700);
+    const now = await tab.evaluate(read);
+    if (now.length < open.length) closed.push(...open.filter((text) => !now.includes(text)));
+    open = now;
+  }
+  return { closed, remaining: open };
+}
+
+/** True when an engine error says another element covers the target. */
+export function isIntercepted(error) {
+  return error?.code === 'intercepted' || /intercepts the/.test(String(error?.message ?? ''));
 }

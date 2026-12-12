@@ -79,11 +79,33 @@ async function readTask(tab, origin, s, handle, deadline) {
   return { terminal: 'unconfirmed', candidates: (handle.kind === 'image' ? row.images : row.videos).filter((m) => m.url) };
 }
 
-/** Poll in code, keeping one identity and one deadline across reads, retries, pagination and media probes. */
+/** How long a single read (timeout_sec 0) may spend on its requests and media probes; it never sleeps. */
+export const SINGLE_READ_MS = 20_000;
+/** What a host should wait before its next single read of a pending task. */
+const RETRY_AFTER_SEC = 5;
+
+/**
+ * The host job contract (site.json `roles.poll`): `state` is pending | done | failed, `job.handle` holds the poll
+ * command's own args, so a host can read the same task again without knowing what the fields mean.
+ */
+export function jobOf(handle) {
+  const { kind, origin, ...rest } = handle;
+  return { kind, handle: { kind, ...rest } };
+}
+function withState(result) {
+  const state = result.status === 'artifact_available' ? 'done' : result.status === 'failed' ? 'failed' : 'pending';
+  return { ...result, state, job: jobOf(result.handle), ...(state === 'pending' && { retryAfterSec: RETRY_AFTER_SEC }) };
+}
+
+/**
+ * Poll in code, keeping one identity and one deadline across reads, retries, pagination and media probes.
+ * timeoutSec 0 reads once without sleeping: the host owns the waiting and its deadline (quality-agent's JobWaiter).
+ */
 export async function waitForGeneration(tab, origin, args, timeoutSec) {
   const task = handleOf(args);
-  if (!Number.isFinite(timeoutSec) || timeoutSec <= 0 || timeoutSec > 180) throw errors.argument('timeout_sec must be within 1..180');
-  const deadline = Date.now() + timeoutSec * 1000;
+  if (!Number.isFinite(timeoutSec) || timeoutSec < 0 || timeoutSec > 180) throw errors.argument('timeout_sec must be within 0..180');
+  const once = timeoutSec === 0;
+  const deadline = Date.now() + (once ? SINGLE_READ_MS : timeoutSec * 1000);
   const count = args.count ?? 1;
   if (!Number.isInteger(count) || count < 1 || count > 4) throw errors.argument('count must be within 1..4');
   const handle = { ...task, origin, count };
@@ -100,7 +122,7 @@ export async function waitForGeneration(tab, origin, args, timeoutSec) {
     try {
       const { candidates, ...state } = await readTask(tab, origin, s, handle, deadline);
       last = state;
-      if (state.status === 'failed') return { ...state, handle, media: [] };
+      if (state.status === 'failed') return withState({ ...state, handle, media: [] });
       const unique = [...new Map(candidates.map((item) => [item.url, item])).values()];
       const media = [];
       for (const item of unique.slice(0, count)) {
@@ -108,13 +130,14 @@ export async function waitForGeneration(tab, origin, args, timeoutSec) {
         const probe = await probeMedia(tab, item.url, handle.kind, Math.min(5000, deadline - Date.now()));
         if (probe?.readable) media.push({ ...item, ...probe });
       }
-      if (media.length === count && Date.now() < deadline) return { ...state, status: 'artifact_available', handle, media, observed_count: unique.length };
+      if (media.length === count && Date.now() < deadline) return withState({ ...state, status: 'artifact_available', handle, media, observed_count: unique.length });
     } catch (error) {
       if (['auth_required', 'invalid_args', 'identity_mismatch'].includes(error?.code)) throw error;
-      return { ...last, status: 'pending', handle, media: [], read_error: { code: error?.code || 'read_failed', message: String(error?.message || error).slice(0, 500) }, hint: 'Read failed; query this same handle again within the original case deadline. Never resubmit.' };
+      return withState({ ...last, status: 'pending', handle, media: [], read_error: { code: error?.code || 'read_failed', message: String(error?.message || error).slice(0, 500) }, hint: 'Read failed; query this same handle again within the original case deadline. Never resubmit.' });
     }
+    if (once) break;
     if (Date.now() < deadline) await sleep(Math.min(interval, deadline - Date.now()));
     interval = Math.min(8000, interval * 2);
   }
-  return { ...last, status: 'pending', handle, media: [], hint: 'Only query this same handle again; never resubmit an unknown generation.' };
+  return withState({ ...last, status: 'pending', handle, media: [], hint: 'Only query this same handle again; never resubmit an unknown generation.' });
 }

@@ -295,8 +295,12 @@ describe.skipIf(!CHROME)('cdp backend', () => {
     const failed = parse(await client.callTool({ name: 'network_inspect', arguments: { action: 'list', filter: '/api/signup' } }));
     expect(JSON.stringify(failed)).toContain('503');
     expect(parse(await client.callTool({ name: 'network_mock', arguments: { action: 'clear' } }))).toMatchObject({ ok: true, active: false });
-    await client.callTool({ name: 'tab_act', arguments: { action: 'fill', target: { label: 'Name' }, value: 'Ada' } });
-    await client.callTool({ name: 'tab_act', arguments: { action: 'click', target: { role: 'button', name: 'Submit' } } });
+    // every act names its element by meaning, so a host can replay it later without snapshot refs
+    const named = parse(await client.callTool({ name: 'tab_act', arguments: { action: 'fill', target: { label: 'Name' }, value: 'Ada' } }));
+    expect(named.stableLocator, JSON.stringify(named)).toBeTruthy();
+    expect(Object.keys(named.stableLocator as object).every((k) => ['role', 'name', 'testid', 'label', 'text', 'nth'].includes(k))).toBe(true);
+    const clicked = parse(await client.callTool({ name: 'tab_act', arguments: { action: 'click', target: { role: 'button', name: 'Submit' } } }));
+    expect(clicked.stableLocator).toEqual({ role: 'button', name: 'Submit' });
     expect(parse(await client.callTool({ name: 'tab_expect', arguments: { text: 'Welcome, Ada', timeout: 3 } })).ok).toBe(true);
     expect(parse(await client.callTool({ name: 'tab_act', arguments: { action: 'click', target: { role: 'link', name: 'Leave' } } })).ok).toBe(true);
     expect(parse(await client.callTool({ name: 'tab_expect', arguments: { url: site.url } })).ok).toBe(true);

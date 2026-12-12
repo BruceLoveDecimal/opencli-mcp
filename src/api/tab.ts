@@ -7,7 +7,7 @@ import { ActionError } from './errors.js';
 import { ariaDiff } from './diff.js';
 import { networkDetail, networkSummary } from './network.js';
 import { ARIA_BUDGET, collapseAria } from '../shared/aria-collapse.js';
-import { targetToSelector, fallbackSelector } from '../shared/engine.js';
+import { targetToSelector, fallbackSelector, stableLocator } from '../shared/engine.js';
 import type { FindEntry, FindResult, QueryFindResult, ElementAtResult, Expectation, CheckResult, ReadTextResult } from '../shared/page-contract.js';
 import type { DialogInfo, DownloadWaitResult, FrameStep } from '../protocol.js';
 import type { SessionContext } from './context.js';
@@ -300,6 +300,8 @@ export class Tab {
           ...(r.matches_n > 1 ? { matches_n: r.matches_n } : {}),
           ...(r.navigated ? { navigated: true, ...(r.url !== undefined && { url: r.url }) } : {}),
           ...(r.ref ? { ref: r.ref } : {}),
+          // a semantic target for the acted element, for hosts that turn a passing run into a replayable flow
+          ...(action !== 'scroll' ? { stableLocator: stableLocator(r.selector) } : {}),
           ...(r.filled !== undefined ? { filled: r.filled, verified: r.verified, actual: r.actual } : {}),
           ...(r.checked !== undefined ? { checked: r.checked, changed: r.changed } : {}),
           ...(r.selected !== undefined ? { selected: r.selected } : {}),
