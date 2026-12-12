@@ -66,6 +66,39 @@ function innerSelector(t: ActTarget): string | null {
   if (t.text) return `internal:text=${q(t.text)}${nth}`;
   return null;
 }
+/** A semantic target a recorded flow can replay: the subset of ActTarget that survives a page re-render. */
+export interface StableLocator { role?: string; name?: string; testid?: string; label?: string; text?: string; nth?: number }
+
+/**
+ * Turn the selector Playwright generated for the acted element (unique on the page at that moment) back into a
+ * semantic target. Only the single-engine forms targetToSelector itself emits are accepted; CSS chains, scoped
+ * selectors and refs return null, because a flow replayed later cannot rely on DOM structure or snapshot ids.
+ */
+export function stableLocator(selector: string | null | undefined): StableLocator | null {
+  if (!selector) return null;
+  const parts = selector.split(' >> ');
+  let nth: number | undefined;
+  if (parts.length === 2 && /^nth=\d+$/.test(parts[1])) nth = Number(parts[1].slice(4));
+  else if (parts.length !== 1) return null;
+  const head = parts[0];
+  const quoted = (raw: string): string | null => {
+    const m = /^("(?:[^"\\]|\\.)*")[is]?$/.exec(raw);
+    if (!m) return null;
+    try { return JSON.parse(m[1]) as string; } catch { return null; }
+  };
+  const withNth = (l: StableLocator): StableLocator => (nth === undefined ? l : { ...l, nth });
+  let m: RegExpExecArray | null;
+  if ((m = /^internal:testid=\[data-testid=(.+)\]$/.exec(head))) { const v = quoted(m[1]); return v ? withNth({ testid: v }) : null; }
+  if ((m = /^internal:role=([a-z]+)(?:\[name=(.+?)\])?$/.exec(head))) {
+    if (!m[2]) return withNth({ role: m[1] });
+    const v = quoted(m[2]); return v ? withNth({ role: m[1], name: v }) : null;
+  }
+  if ((m = /^internal:label=(.+)$/.exec(head))) { const v = quoted(m[1]); return v ? withNth({ label: v }) : null; }
+  if ((m = /^internal:attr=\[placeholder=(.+)\]$/.exec(head))) { const v = quoted(m[1]); return v ? withNth({ label: v }) : null; }
+  if ((m = /^internal:text=(.+)$/.exec(head))) { const v = quoted(m[1]); return v ? withNth({ text: v }) : null; }
+  return null;
+}
+
 /** Secondary selector tried when the primary finds nothing (e.g. label → placeholder). */
 export function fallbackSelector(t: ActTarget): string | null {
   if (t.label && !t.role && !t.selector) { const f = `internal:attr=[placeholder=${JSON.stringify(t.label)}i]`; const scope = scopeSelector(t.within); return scope ? `${scope} >> ${f}` : f; }
