@@ -138,3 +138,19 @@ it('opens the site in a tab that has none yet, and names the origin when the tab
   await expect(waitForGeneration(tab, origin, task, 5)).rejects.toThrow('This tab is on https://example.com, not ' + origin);
   expect(visited).toHaveLength(1);
 });
+
+it('reads once without sleeping when the host owns the wait (timeout_sec 0) and reports the job contract', async () => {
+  vi.useFakeTimers();
+  const { tab, requests } = fixture(() => [answer('old')]);
+  const result = await waitForGeneration(tab, origin, task, 0);
+  expect(result).toMatchObject({ status: 'pending', state: 'pending', retryAfterSec: 5, job: { kind: 'image', handle: { ...task, count: 1 } } });
+  expect(result.job.handle.origin).toBeUndefined();
+  expect(requests).toHaveLength(1);
+});
+
+it('reports done with the same job once the single read finds readable media', async () => {
+  const { tab } = fixture(() => [answer('old'), answer('new')]);
+  const result = await waitForGeneration(tab, origin, task, 0);
+  expect(result).toMatchObject({ status: 'artifact_available', state: 'done', job: { handle: { message_id: 'new' } } });
+  expect(result.retryAfterSec).toBeUndefined();
+});
