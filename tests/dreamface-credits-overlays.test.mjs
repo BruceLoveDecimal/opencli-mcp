@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { bucketsOf, changesSince } from '../adapters/dreamface/credits.js';
 import { closeOverlays } from '../adapters/dreamface/_shared.js';
 import captcha, { GOOGLE_TEST_SITEKEY } from '../adapters/dreamface/captcha.js';
@@ -108,9 +108,27 @@ describe('DreamFace captcha', () => {
         if (calls.length > 2) current = { ...current, shown: false };
       },
     };
-    const value = await captcha.run({ tab, args: { origin: 'https://testm.facemojiapp.com', pass_test_key: true } });
-    expect(value).toMatchObject({ passed: true });
+    vi.useFakeTimers();
+    try {
+      const run = captcha.run({ tab, args: { origin: 'https://testm.facemojiapp.com', pass_test_key: true } });
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(await run).toMatchObject({ passed: true });
+    } finally { vi.useRealTimers(); }
     expect(calls).toEqual(['cdp', 'dom', 'cdp', 'dom']);
+  });
+
+  it('does not click again while Google is still checking the first tick', async () => {
+    const tab = page({ sitekey: GOOGLE_TEST_SITEKEY, host: 'testm.facemojiapp.com' });
+    const act = tab.act;
+    tab.act = async (args) => { tab.clicks.push(args.target); setTimeout(() => act(args), 7000); };
+    vi.useFakeTimers();
+    try {
+      const run = captcha.run({ tab, args: { origin: 'https://testm.facemojiapp.com', pass_test_key: true } });
+      await vi.advanceTimersByTimeAsync(6900);
+      expect(tab.clicks).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await run).toMatchObject({ passed: true });
+    } finally { vi.useRealTimers(); }
   });
 
   for (const [why, state, origin] of [

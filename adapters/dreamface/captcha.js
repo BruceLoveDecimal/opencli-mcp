@@ -11,6 +11,9 @@ import { ORIGIN_ARG, siteOrigin } from './_shared.js';
 /** DreamFace hosts that only serve tests; the test-key checkbox is clicked nowhere else. */
 export const TEST_HOSTS = new Set(['testm.facemojiapp.com', 'tmp.facemojiapp.com']);
 const ANCHOR = 'iframe[src*="/recaptcha/api2/anchor"], iframe[src*="/recaptcha/enterprise/anchor"]';
+/** Google's round trip after the tick regularly takes 4 to 7 seconds; a second click meanwhile hits the pending check. */
+const TICK_SETTLE_MS = 15_000;
+const TICK_ATTEMPTS = 2;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const STATE_JS = `(() => {
@@ -66,10 +69,10 @@ export async function captchaState(tab, origin, { pass = false } = {}) {
       }
     };
     // The checkbox is drawn a moment before Google binds its handler, and an early click is silently ignored: click
-    // again only while the check is still shown and unsolved (a click it took turns it into a spinner, then a tick).
-    for (let attempt = 0; attempt < 3 && !passed; attempt++) {
+    // again only when the check is still shown and unsolved well after a click it took would have completed.
+    for (let attempt = 0; attempt < TICK_ATTEMPTS && !passed; attempt++) {
       await click();
-      for (let i = 0; i < 8; i++) {
+      for (let waited = 0; waited < TICK_SETTLE_MS; waited += 500) {
         await sleep(500);
         state = await tab.evaluate(STATE_JS);
         if (state.solved || !state.shown) break;

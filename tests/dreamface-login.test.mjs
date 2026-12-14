@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import login from '../adapters/dreamface/login.js';
 
 // The form refuses password entry before its asynchronous email step, mirroring the released UI.
@@ -41,6 +41,17 @@ describe('DreamFace host login forms', () => {
     const value = await login.run({ tab, args: { origin: 'https://testm.facemojiapp.com', email: 'test@example.com', password: 'secret', captcha_wait_sec: 0, timeout_sec: 10 } });
     expect(value.logged_in_now).toBe(true);
     expect(tab.submits).toBe(twoStep ? 2 : 1);
+  });
+  it('opens the home page once more when the connection timed out, and no more than that', async () => {
+    for (const failures of [1, 2]) {
+      const tab = form(true);
+      let opened = 0;
+      tab.goto = async () => { if (++opened <= failures) throw Object.assign(new Error('net::ERR_TIMED_OUT'), { code: 'page_not_loaded' }); };
+      const run = login.run({ tab, args: { origin: 'https://testm.facemojiapp.com', email: 'test@example.com', password: 'secret', captcha_wait_sec: 0, timeout_sec: 10 } });
+      if (failures === 1) expect((await run).logged_in_now).toBe(true);
+      else await expect(run).rejects.toMatchObject({ code: 'page_not_loaded' });
+      expect(opened).toBe(2);
+    }
   });
   it('closes a banner that opens over the login dialog between two steps', async () => {
     const tab = form(true, { bannerAt: 2 });
@@ -93,6 +104,51 @@ describe('DreamFace login and reCAPTCHA', () => {
     const tab = captchaForm('6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI', { loadAfter: 2 });
     expect((await login.run({ tab, args })).logged_in_now).toBe(true);
     expect(tab.clicks).toContain('#recaptcha-anchor');
+  });
+
+  const settle = async (run, ms) => {
+    vi.useFakeTimers();
+    try {
+      const outcome = run().then((value) => ({ value }), (error) => ({ error }));
+      await vi.advanceTimersByTimeAsync(ms);
+      return await outcome;
+    } finally { vi.useRealTimers(); }
+  };
+
+  it('ticks again in a new round when the click fails, and names the reason when every round does', async () => {
+    for (const failures of [1, Infinity]) {
+      const tab = captchaForm('6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI');
+      const act = tab.act;
+      let left = failures;
+      tab.act = async function (a) { if (a.target?.frame && left-- > 0) throw new Error('the checkbox moved'); return act.call(tab, a); };
+      const { value, error } = await settle(() => login.run({ tab, args: { ...args, timeout_sec: 60 } }), 70_000);
+      if (failures === 1) expect(value.logged_in_now).toBe(true);
+      else expect(error).toMatchObject({ code: 'captcha_required', message: expect.stringContaining('the checkbox moved') });
+    }
+  });
+
+  // Google's script failed to load: the site drops the submit without a check, a request or an error.
+  for (const [what, loadsOn] of [['submits again', 2], ['says so when it never loads', Infinity]]) it(`without Google's script ${what}`, async () => {
+    const tab = captchaForm('6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI');
+    const evaluate = tab.evaluate;
+    const submits = () => tab.clicks.filter((c) => c?.includes('submit')).length;
+    let since = 0;
+    const act = tab.act;
+    tab.act = async function (a) { if (a.target?.selector?.includes('submit')) since = Date.now(); return act.call(tab, a); };
+    const loading = () => Date.now() - since < 20_000; // the site's two hosts, 10 seconds each
+    tab.evaluate = async function (source) {
+      if (source.includes('const dialog') && submits() < loadsOn) return { dialog: true, captcha: false, error: '', script: false, idle: !loading() };
+      return evaluate.call(tab, source);
+    };
+    const { value, error } = await settle(() => login.run({ tab, args: { ...args, timeout_sec: 60 } }), 70_000);
+    if (loadsOn === 2) {
+      expect(value.logged_in_now).toBe(true);
+      expect(submits()).toBe(2);
+    } else {
+      expect(error.message).toContain('reCAPTCHA script did not load');
+      expect(submits()).toBeGreaterThan(2); // keeps trying, but never while the site is still loading the script
+      expect(submits()).toBeLessThanOrEqual(3);
+    }
   });
 
   it('leaves a real key to a person', async () => {

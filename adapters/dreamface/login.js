@@ -13,6 +13,10 @@ import { LOGIN_SECRET_KEY, ORIGIN_ARG, USER_INFO_KEY, closeOverlays, headers, is
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const sameAccount = (s, email) => Boolean(s?.email) && s.email.trim().toLowerCase() === email.trim().toLowerCase();
 const DIALOG = '[role=dialog]';
+/** How long a submitted form may sit idle (see STATE_JS) before it is submitted again. */
+const IDLE_MS = 3_000;
+/** Rounds of ticking the test key: its widget can load late or be redrawn under the click. */
+const TICK_ROUNDS = 3;
 
 /** Login dialog state, read from the page: open, captcha shown, error text under the form. */
 const STATE_JS = `(() => {
@@ -24,7 +28,14 @@ const STATE_JS = `(() => {
     .map((e) => e.innerText.trim()).filter(Boolean).join(' ').slice(0, 200) : '';
   const toast = [...document.querySelectorAll('[class*=toast i], [role=status], [role=alert]')]
     .map((e) => e.innerText.trim()).filter((t) => /登录失败|Login failed|密码错误|Wrong password|suspend|expired|停用|过期/i.test(t)).join(' ').slice(0, 200);
-  return { dialog: Boolean(dialog), captcha: Boolean(box && !box.classList.contains('hidden')) || challenge, error: error || toast };
+  const submit = dialog?.querySelector('form button[type=submit]');
+  return {
+    dialog: Boolean(dialog), captcha: Boolean(box && !box.classList.contains('hidden')) || challenge, error: error || toast,
+    // The site gave up loading Google's script, which it needs before it can log in. It tries www.google.com and then
+    // www.recaptcha.net for 10 seconds each, and ignores a submit meanwhile; the script tag is there while it tries.
+    script: typeof window.grecaptcha !== 'undefined',
+    idle: Boolean(box && submit && !submit.disabled && typeof window.grecaptcha === 'undefined' && !document.querySelector('script[src*="/recaptcha/"]')),
+  };
 })()`;
 
 function result(s, origin, loggedInNow) {
@@ -57,15 +68,34 @@ async function unblocked(tab, step) {
   }
 }
 
+/** Open the site's home page; a connection that timed out is tried once more (opening it changes nothing). */
+async function openHome(tab, origin) {
+  const open = () => tab.goto(`${origin}/zh/home`, { waitUntil: 'load' });
+  try {
+    await open();
+  } catch (error) {
+    if (error?.code !== 'page_not_loaded') throw error;
+    await open();
+  }
+}
+
 /** The check's box shows before Google's widget has loaded in it: wait for the widget (its site key), then tick it
- * when captcha.js allows (the test key on testm/tmp). Returns the last state, or null when the widget never loaded. */
-async function passTestKey(tab, origin) {
-  for (let i = 0; i < 10; i++) {
-    const state = await captchaState(tab, origin).catch(() => null);
-    if (state?.sitekey && state.shown) return state.passable ? captchaState(tab, origin, { pass: true }).catch(() => null) : state;
+ * when captcha.js allows (the test key on testm/tmp). Returns the last state with `passed`, or why it did not pass. */
+async function passTestKey(tab, origin, deadline) {
+  for (let i = 0; i < 10 && Date.now() < deadline; i++) {
+    try {
+      const state = await captchaState(tab, origin);
+      if (state.sitekey && !state.passable) return { ...state, reason: 'not a test key that may be ticked here' };
+      if (state.sitekey && state.shown) {
+        const ticked = await captchaState(tab, origin, { pass: true });
+        return ticked.passed ? ticked : { ...ticked, reason: 'the ticked checkbox did not complete' };
+      }
+    } catch (error) {
+      return { passable: true, reason: String(error?.message ?? error).slice(0, 200) };
+    }
     await sleep(1000);
   }
-  return null;
+  return { passable: true, reason: 'the widget did not load' };
 }
 
 /** Open the login dialog from "登录/注册", closing the banner first; a click it intercepts is retried. */
@@ -104,14 +134,14 @@ export default defineAdapter({
     if (!email || !args.password) throw errors.argument('email and password are required');
     const deadline = Date.now() + args.timeout_sec * 1000;
     const stepTimeout = () => Math.max(1, Math.min(8000, deadline - Date.now()));
-    await tab.goto(`${origin}/zh/home`, { waitUntil: 'load' });
+    await openHome(tab, origin);
 
     const current = await storedSession(tab);
     if (sameAccount(current, email)) return result(current, origin, false);
     if (current) {
       // Another account: drop its stored session locally (no logout call, which would end it on the server too).
       await tab.evaluate(`(() => { localStorage.removeItem(${JSON.stringify(USER_INFO_KEY)}); localStorage.removeItem(${JSON.stringify(LOGIN_SECRET_KEY)}); return true; })()`, { allowWrite: true });
-      await tab.goto(`${origin}/zh/home`, { waitUntil: 'load' });
+      await openHome(tab, origin);
     }
 
     await sleep(2500); // the banner opens a moment after load
@@ -124,33 +154,51 @@ export default defineAdapter({
       await tab.expect({ selector: `${DIALOG} input[name=password]` }, { timeoutMs: stepTimeout() });
     }
     await unblocked(tab, () => tab.act({ action: 'fill', target: { selector: `${DIALOG} input[name=password]` }, value: String(args.password), timeoutMs: stepTimeout() }));
-    await unblocked(tab, () => tab.act({ action: 'click', target: { selector: `${DIALOG} form button[type=submit]` }, timeoutMs: stepTimeout() }));
+    const submit = () => unblocked(tab, () => tab.act({ action: 'click', target: { selector: `${DIALOG} form button[type=submit]` }, timeoutMs: stepTimeout() }));
+    await submit();
 
     let captchaSince = null;
-    let testKeyTried = false;
+    let tickRounds = 0;
+    let tickReason = '';
+    let idleSince = Date.now();
     while (Date.now() < deadline) {
       await sleep(1000);
       const s = await storedSession(tab);
       if (sameAccount(s, email)) return result(s, origin, true);
       const state = await tab.evaluate(STATE_JS);
       if (state.error) throw errors.auth(`DreamFace login failed: ${state.error}`, 'Check the account email and password.');
-      if (state.captcha && !testKeyTried) {
+      // Without Google's script the site drops the submit silently: no check, no request, no error. Nothing was sent
+      // yet, so submitting again cannot log in twice; it makes the site load the script again (until the deadline:
+      // a connection to Google that hangs usually recovers within a minute).
+      if (!state.idle || state.captcha) idleSince = Date.now();
+      else if (Date.now() - idleSince >= IDLE_MS) {
+        await submit();
+        idleSince = Date.now();
+        continue;
+      }
+      if (state.captcha && tickRounds < TICK_ROUNDS) {
         // Only Google's published test key on testm/tmp is ticked by code (see captcha.js); a real key waits below.
-        testKeyTried = true;
+        const check = await passTestKey(tab, origin, deadline);
         // The site's own callback sends the login once the check passes, so nothing is submitted again here.
-        if ((await passTestKey(tab, origin))?.passed) continue;
+        if (check.passed) continue;
+        tickReason = check.passable ? check.reason : '';
+        tickRounds = check.passable ? tickRounds + 1 : TICK_ROUNDS;
+        if (tickRounds < TICK_ROUNDS) continue;
       }
       if (state.captcha) {
         captchaSince ??= Date.now();
         if (Date.now() - captchaSince >= args.captcha_wait_sec * 1000) {
           throw new AdapterError(
             'captcha_required',
-            args.captcha_wait_sec ? `the reCAPTCHA check was not completed within ${args.captcha_wait_sec}s` : 'DreamFace asks for a reCAPTCHA check',
+            (args.captcha_wait_sec ? `the reCAPTCHA check was not completed within ${args.captcha_wait_sec}s` : 'DreamFace asks for a reCAPTCHA check')
+              + (tickReason && ` (ticking the test key failed: ${tickReason})`),
             'A person has to complete it in this page; run again with captcha_wait_sec in a browser they can see. A test environment configured with Google\'s test key on testm/tmp passes on its own.',
           );
         }
       }
     }
-    throw errors.upstream(`DreamFace login did not finish within ${args.timeout_sec}s`, 'The dialog may need another step; look at the page.');
+    const left = await tab.evaluate(STATE_JS).catch(() => null);
+    const why = left?.dialog && !left.captcha && !tickReason && left.script === false ? "; Google's reCAPTCHA script did not load" : tickReason && `; ticking the test key failed: ${tickReason}`;
+    throw errors.upstream(`DreamFace login did not finish within ${args.timeout_sec}s${why}`, 'Check that this machine reaches www.google.com/recaptcha, then look at the page: the dialog may need another step.');
   },
 });
