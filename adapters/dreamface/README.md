@@ -4,9 +4,13 @@ Commands for DreamFace (`https://testm.facemojiapp.com` by default; pass `origin
 site's own API from the logged-in page (`_shared.js`), so they need a browser profile that is signed in.
 
 - **Login**: `login {email, password}` signs this browser in to that account (replacing another one) through the site's
-  own dialog and returns the session's API headers. The site runs a reCAPTCHA before it logs in; the command never
-  solves it: with `captcha_wait_sec` it waits for a person to complete the check in the same page, without it fails
+  own dialog and returns the session's API headers. The site runs a reCAPTCHA before it logs in. Only
+  Google's published test key on testm/tmp is ticked by the command (in up to three rounds); a real check is never
+  solved: with `captcha_wait_sec` it waits for a person to complete the check in the same page, without it fails
   with `captcha_required`. Already signed in to the same account, it returns at once without touching the form.
+  When Google's script does not load (the site tries www.google.com and then www.recaptcha.net, 10 seconds each), the
+  site drops the submit silently; the command then submits the form again until `timeout_sec` (nothing has been sent
+  yet) and otherwise says that the script did not load.
 - **Read**: `whoami`, `credits`, `works`, `work`, `projects`, `conversation`, `generation-wait`, `avatars`, `voices`, `image-models`,
   `agent-models`, `agent-tools`, `sitemap`, `structure-drift`, `chat-history`, `skill-list`, `model-catalog`, `interaction-state`,
   `attachment-inspect`, `canvas-nodes`, `media-probe`, `media-inspect`.
