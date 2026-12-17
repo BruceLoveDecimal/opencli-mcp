@@ -1,0 +1,234 @@
+{
+  "name": "testm-agent-five-images-web-async",
+  "title": "Web 智能体一次生成 5 张图片：任务、产物、接口、积分",
+  "platform": "web",
+  "inputs": {
+    "prompt": "请用 Flux 文生图（每张 1 积分的那个模型）直接生成五张独立的方形图片：春日樱花湖畔、夏日海边灯塔、秋日枫林小路、冬日雪山木屋、夜晚星空沙漠。每个主题一张，共五张，每张一个单独的图片产物，不要拼图，不要文字。不用再向我确认；如果某一张生成失败，只重试那一张，最后凑齐五张。"
+  },
+  "steps": [
+    {
+      "id": "s1",
+      "desc": "切换到 Web 视口",
+      "viewport": "web"
+    },
+    {
+      "id": "s2",
+      "desc": "打开智能体对话页",
+      "goto": "/i-want"
+    },
+    {
+      "id": "s3",
+      "desc": "关闭站点自动弹出的引导和横幅",
+      "run": "dismiss-overlays",
+      "args": {
+        "wait_ms": 8000
+      },
+      "check": [
+        {
+          "path": "remaining",
+          "items": 0
+        }
+      ]
+    },
+    {
+      "id": "s4",
+      "desc": "填写提示词",
+      "act": "fill",
+      "target": {
+        "role": "textbox",
+        "name": "Add your ideas, images, or reference materials here, or type @ to use tools."
+      },
+      "value": "${prompt}",
+      "expect": {
+        "text": "夜晚星空沙漠"
+      }
+    },
+    {
+      "id": "s5",
+      "desc": "点击 Send 提交一次",
+      "act": "click",
+      "target": {
+        "role": "button",
+        "name": "Send"
+      },
+      "expect": {
+        "url": "/i-want"
+      }
+    },
+    {
+      "id": "s6",
+      "desc": "按本次 SSE 轮次等待结算，核对逐笔积分和页面明细",
+      "billing": {
+        "command": "turn-billing",
+        "network": "/df-tide-agent/agent/v2/chat",
+        "label": "Flux 文生图",
+        "unitPrice": 1,
+        "expectedTotal": 5
+      },
+      "asserts": [
+        4
+      ]
+    },
+    {
+      "id": "s7",
+      "desc": "等待本轮对话完成",
+      "expect": {
+        "text": "Round Cost",
+        "timeoutSec": 480
+      },
+      "asserts": [
+        1
+      ]
+    },
+    {
+      "id": "s8",
+      "desc": "对话流接口正常",
+      "network": "/df-tide-agent/agent/v2/chat",
+      "asserts": [
+        3
+      ]
+    },
+    {
+      "id": "s9",
+      "desc": "读取本次对话记录：只有一问一答，内容是本次提示词，恰好 5 张图片",
+      "run": "chat-history",
+      "args": {
+        "conversation_id": "${conversation_id}"
+      },
+      "asserts": [
+        1,
+        2,
+        3
+      ],
+      "check": [
+        {
+          "path": "rows",
+          "items": 2
+        },
+        {
+          "path": "rows[0].content",
+          "equals": "${prompt}"
+        },
+        {
+          "path": "rows[1].generation_completed",
+          "equals": true
+        },
+        {
+          "path": "rows[1].images",
+          "items": 5
+        },
+        {
+          "path": "rows[1].turn_id",
+          "equals": "${turn_id}"
+        }
+      ],
+      "capture": {
+        "image1": "rows[1].images[0].url",
+        "image2": "rows[1].images[1].url",
+        "image3": "rows[1].images[2].url",
+        "image4": "rows[1].images[3].url",
+        "image5": "rows[1].images[4].url"
+      }
+    },
+    {
+      "id": "s10",
+      "desc": "下载并解码 5 张图片",
+      "run": "media-inspect",
+      "args": {
+        "items": [
+          {
+            "kind": "image",
+            "url": "${image1}"
+          },
+          {
+            "kind": "image",
+            "url": "${image2}"
+          },
+          {
+            "kind": "image",
+            "url": "${image3}"
+          },
+          {
+            "kind": "image",
+            "url": "${image4}"
+          },
+          {
+            "kind": "image",
+            "url": "${image5}"
+          }
+        ],
+        "timeout_sec": 45
+      },
+      "asserts": [
+        2
+      ],
+      "check": [
+        {
+          "path": "rows",
+          "items": 5
+        },
+        {
+          "path": "rows[0].readable",
+          "equals": true
+        },
+        {
+          "path": "rows[0].width",
+          "type": "number"
+        },
+        {
+          "path": "rows[0].height",
+          "type": "number"
+        },
+        {
+          "path": "rows[1].readable",
+          "equals": true
+        },
+        {
+          "path": "rows[1].width",
+          "type": "number"
+        },
+        {
+          "path": "rows[1].height",
+          "type": "number"
+        },
+        {
+          "path": "rows[2].readable",
+          "equals": true
+        },
+        {
+          "path": "rows[2].width",
+          "type": "number"
+        },
+        {
+          "path": "rows[2].height",
+          "type": "number"
+        },
+        {
+          "path": "rows[3].readable",
+          "equals": true
+        },
+        {
+          "path": "rows[3].width",
+          "type": "number"
+        },
+        {
+          "path": "rows[3].height",
+          "type": "number"
+        },
+        {
+          "path": "rows[4].readable",
+          "equals": true
+        },
+        {
+          "path": "rows[4].width",
+          "type": "number"
+        },
+        {
+          "path": "rows[4].height",
+          "type": "number"
+        }
+      ]
+    }
+  ],
+  "parallel": true
+}

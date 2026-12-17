@@ -100,7 +100,7 @@ async function handleCommand(cmd: Command): Promise<Result> {
       case 'cdp': return await handleCdp(cmd, s);
       case 'frames': { const tabId = await sessions.resolveTab(s, cmd.page); return { id: cmd.id, ok: true, data: await executor.listFrames(tabId) }; }
       case 'network-capture-start': { const tabId = await sessions.resolveTab(s, cmd.page); await executor.startNetworkCapture(tabId, cmd.pattern); return pageScoped(cmd.id, tabId, { started: true }); }
-      case 'network-capture-read': { const tabId = await sessions.resolveTab(s, cmd.page); return pageScoped(cmd.id, tabId, await executor.readNetworkCapture(tabId)); }
+      case 'network-capture-read': { const tabId = await sessions.resolveTab(s, cmd.page); return pageScoped(cmd.id, tabId, await executor.readNetworkCapture(tabId, cmd.pendingOnly)); }
       case 'wait-download': {
         if (cmd.afterSequence === undefined) return { id: cmd.id, ok: false, error: 'Missing download cursor', errorCode: 'invalid_args', errorHint: 'Pass download.afterSequence from tab_act.' };
         const tabId = await sessions.resolveTab(s, cmd.page);

@@ -185,7 +185,7 @@ class ExtensionPage implements ExtensionRuntimePage {
     return b64;
   }
   async startNetworkCapture(pattern = ''): Promise<boolean> { await this.send('network-capture-start', { pattern }); return true; }
-  async readNetworkCapture(): Promise<unknown[]> { const r = await this.send('network-capture-read'); return Array.isArray(r.data) ? r.data : []; }
+  async readNetworkCapture(pendingOnly = false): Promise<unknown[]> { const r = await this.send('network-capture-read', { pendingOnly }); return Array.isArray(r.data) ? r.data : []; }
   /** Page-side performance entries (fallback when CDP capture is unavailable) — a pure helper script, not a locator. */
   async networkRequests(includeStatic = false): Promise<unknown[]> { const r = await this.evaluate(networkRequestsJs(includeStatic)); return Array.isArray(r) ? r : []; }
   async waitForDownload(afterSequence: number, timeoutMs = 30_000): Promise<DownloadWaitResult> { return (await this.send('wait-download', { afterSequence, timeoutMs })).data as DownloadWaitResult; }

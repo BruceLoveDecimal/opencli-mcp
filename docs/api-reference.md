@@ -79,6 +79,7 @@ class Tab {
     read(opts?: { afterSequence?: number; limit?: number; levels?: Array<"debug" | "info" | "log" | "warn" | "error">; filter?: string; }): Promise<{ cursor: number; entries: Array<ConsoleEntry>; hasMore: boolean; }>;
   };
   network: {
+    streams(filter: string): Promise<Array<{ requestId: unknown; status: unknown; prefix: unknown; }>>; // Bounded prefixes of live fetch SSEs. Match requestId with the final cursor-scoped response.
     start(pattern?: string): Promise<boolean>;
     mock(spec: NetworkMockSpec): Promise<unknown>;
     clearMock(): Promise<unknown>;

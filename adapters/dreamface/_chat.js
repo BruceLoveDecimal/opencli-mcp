@@ -136,7 +136,7 @@ export async function ordinaryHistory(tab, origin, s, args) {
 
 export function historyRows(history) {
   return (history?.data || []).map((row) => ({
-    ...messageRow(row), turn_id: row.turn_id || null, contents: row.contents || [],
+    ...messageRow(row), turn_credit_usage: row.turn_credit_usage || null, turn_id: row.turn_id || null, contents: row.contents || [],
     outputs_preview: row.outputs_preview || null, generation_completed: row.generation_completed ?? null,
   }));
 }

@@ -410,7 +410,7 @@ export async function startCdpBackend(opts: CdpBackendOptions): Promise<CdpBacke
         }
         case 'frames': { const tabId = await resolveTab(s, cmd.page); return { id: cmd.id, ok: true, data: await executor.listFrames(tabId) }; }
         case 'network-capture-start': { const tabId = await resolveTab(s, cmd.page); await executor.startNetworkCapture(tabId, cmd.pattern); return pageScoped(cmd.id, tabId, { started: true }); }
-        case 'network-capture-read': { const tabId = await resolveTab(s, cmd.page); return pageScoped(cmd.id, tabId, await executor.readNetworkCapture(tabId)); }
+        case 'network-capture-read': { const tabId = await resolveTab(s, cmd.page); return pageScoped(cmd.id, tabId, await executor.readNetworkCapture(tabId, cmd.pendingOnly)); }
         case 'network-mock': {
           const tabId = await resolveTab(s, cmd.page);
           await executor.ensureAttached(tabId, aggressive);

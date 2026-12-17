@@ -43,6 +43,45 @@ type NetworkCaptureEntry = {
   done?: boolean;
 };
 
+// A fetch reader can cancel after the terminal event. Chromium then emits loadingFailed and
+// getResponseBody cannot recover the data. Keep bounded UTF-8 chunks independently of the final read.
+class EventStream {
+  private decoder = new TextDecoder();
+  private text = '';
+  private size = 0;
+  private ready: Promise<void>;
+
+  constructor(tabId: number, requestId: string) {
+    this.ready = sendDebuggerCommand({ tabId }, 'Network.streamResourceContent', { requestId })
+      .then(result => this.append((result as { bufferedData?: string })?.bufferedData))
+      .catch(() => {}); // Older targets still get the ordinary response-body read.
+  }
+
+  private append(data?: string) {
+    if (!data) return;
+    const decoded = this.decoder.decode(Uint8Array.from(atob(data), c => c.charCodeAt(0)), { stream: true });
+    this.size += decoded.length;
+    this.text += decoded.slice(0, CDP_RESPONSE_BODY_CAPTURE_LIMIT - this.text.length);
+  }
+
+  async chunk(data: string) {
+    await this.ready;
+    this.append(data);
+  }
+
+  prefix() { return this.text.slice(0, 8000); }
+
+  async finish(entry: NetworkCaptureEntry) {
+    await this.ready;
+    if (!this.size) return;
+    entry.responsePreview = this.text;
+    entry.responseBodyFullSize = this.size;
+    entry.responseBodyTruncated = this.size > this.text.length;
+  }
+}
+
+const streams = new WeakMap<NetworkCaptureEntry, EventStream>();
+
 type NetworkCaptureState = {
   patterns: string[];
   entries: NetworkCaptureEntry[];
@@ -750,14 +789,21 @@ export async function startNetworkCapture(
 
 /** Hand out the finished entries and keep the in-flight ones: the host drains after every goto/act, and an entry drained
  * before its response arrived would never get its status, content type and body (response events are lookup-only). */
-export async function readNetworkCapture(tabId: number): Promise<NetworkCaptureEntry[]> {
+export async function readNetworkCapture(tabId: number, pendingOnly = false): Promise<NetworkCaptureEntry[]> {
   const state = networkCaptures.get(tabId);
   if (!state) return [];
+  // A peek never drains the ordinary network log or advances its cursor.
+  if (pendingOnly) return state.entries.flatMap(entry => {
+    const prefix = streams.get(entry)?.prefix();
+    return !entry.done && prefix ? [{ ...entry, done: false, responsePreview: prefix }] : [];
+  }).slice(-30);
   const out: NetworkCaptureEntry[] = []; const keep: NetworkCaptureEntry[] = []; const keepIds = new Map<string, number>();
   const idOf = new Map<number, string>(); for (const [rid, idx] of state.requestToIndex) idOf.set(idx, rid);
-  const stale = Date.now() - 60_000; // a request with no end event after a minute is handed out as it is
+  const now = Date.now();
+  // Generations routinely exceed the one-minute stale limit for ordinary requests.
+  const staleStream = now - 30 * 60_000;
   state.entries.forEach((e, idx) => {
-    if (e.done || e.timestamp < stale) { out.push(e); return; }
+    if (e.done || e.timestamp < (streams.has(e) ? staleStream : now - 60_000)) { out.push(e); return; }
     const rid = idOf.get(idx); if (rid) keepIds.set(rid, keep.length); keep.push(e);
   });
   state.entries = keep; state.requestToIndex = keepIds;
@@ -913,14 +959,25 @@ export function registerListeners(): void {
       entry.responseStatus = response?.status;
       entry.responseContentType = response?.mimeType || '';
       entry.responseHeaders = normalizeHeaders(response?.headers);
+      if (entry.resourceType === 'Fetch' && /^text\/event-stream\b/i.test(entry.responseContentType)) {
+        streams.set(entry, new EventStream(tabId, requestId));
+      }
       return;
     }
 
+    if (method === 'Network.dataReceived' && eventParams?.data) {
+      const index = state.requestToIndex.get(String(eventParams.requestId));
+      if (index !== undefined) await streams.get(state.entries[index])?.chunk(eventParams.data);
+      return;
+    }
     if (method === 'Network.loadingFailed') {
       const requestId = String(eventParams?.requestId || '');
       const stateEntryIndex = state.requestToIndex.get(requestId);
       const entry = stateEntryIndex === undefined ? undefined : state.entries[stateEntryIndex];
-      if (entry) entry.done = true;
+      if (entry) {
+        await streams.get(entry)?.finish(entry);
+        entry.done = true;
+      }
       return;
     }
     if (method === 'Network.loadingFinished') {
@@ -929,6 +986,8 @@ export function registerListeners(): void {
       if (stateEntryIndex === undefined) return;
       const entry = state.entries[stateEntryIndex];
       if (!entry) return;
+      await streams.get(entry)?.finish(entry);
+      if (entry.responsePreview) { entry.done = true; return; }
       const finish = () => { entry.done = true; };
       // Keep completed textual responses, including SSE delivered by fetch.
       if (entry.responseContentType && !/json|graphql|x-component|text\/(?:plain|event-stream)|javascript|html|xml/i.test(entry.responseContentType)) { finish(); return; }

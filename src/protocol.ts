@@ -60,6 +60,7 @@ export interface Command {
   height?: number;
   text?: string;
   pattern?: string;
+  pendingOnly?: boolean;
   timeoutMs?: number;
   cdpMethod?: string;
   cdpParams?: Record<string, unknown>;

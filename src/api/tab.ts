@@ -360,6 +360,13 @@ export class Tab {
   };
 
   readonly network = {
+    /** Bounded prefixes of live fetch SSEs. Match requestId with the final cursor-scoped response. */
+    streams: async (filter: string) => this.use(async page => {
+      const rows = await page.readNetworkCapture(true) as Array<Record<string, unknown>>;
+      return rows.filter(row => row.done === false && String(row.url).includes(filter)).map(row => ({
+        requestId: row.requestId, status: row.responseStatus, prefix: row.responsePreview,
+      }));
+    }),
     start: async (pattern = ''): Promise<boolean> => this.use((p) => p.startNetworkCapture(pattern)),
     mock: async (spec: import('../protocol.js').NetworkMockSpec): Promise<unknown> => this.use((p) => p.networkMock(spec)),
     clearMock: async (): Promise<unknown> => this.use((p) => p.networkMock()),
