@@ -20,7 +20,7 @@ export interface RuntimePage {
   closeWindow(): Promise<void>;
   screenshot(options?: ScreenshotOptions): Promise<string>;
   startNetworkCapture(pattern?: string): Promise<boolean>;
-  readNetworkCapture(): Promise<unknown[]>;
+  readNetworkCapture(pendingOnly?: boolean): Promise<unknown[]>;
   waitForDownload(afterSequence: number, timeoutMs?: number): Promise<DownloadWaitResult>;
   /** Child frames in document order; crossOrigin marks frames whose origin differs from the top document (data:/sandboxed count as cross-origin). */
   frames(): Promise<Array<{ index: number; frameId: string; url: string; name: string; crossOrigin?: boolean; oopif?: boolean }>>;

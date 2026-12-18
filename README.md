@@ -169,3 +169,9 @@ Found a bug or have a feature request? [Open an issue](https://github.com/jackwe
 ### Controlled CDP downloads
 
 Set `OPENCLI_MCP_DOWNLOAD_DIR` to an absolute host-owned directory before starting `cdp` to enable `tab_download_wait`. The backend uses Browser download events and `allowAndName`, so saved files use GUID names. Keep `download.afterSequence` from the triggering `tab_act`, query the same page and cursor until complete, and treat interrupted, ambiguous, expired and pending states as unconfirmed. The directory is retained after shutdown. Single-page embedded hosts must implement the same Browser download behavior/events contract. Without this setting the CDP backend does not advertise downloads or write into the user's Downloads folder.
+
+### Live SSE and turn settlement
+
+`network_inspect` with `action: "streams"` and a URL substring in `filter` reads up to 30 active Fetch SSE prefixes (8,000 characters each). This read leaves the normal network cursor untouched. Retain the request ID and compare it with the completed response after the submitting action's cursor. The CDP backend streams UTF-8 chunks into a bounded buffer so cancellation after a terminal event does not discard the evidence. Targets without streaming support can still supply completed response bodies.
+
+The DreamFace adapter includes two opt-in acceptance flows in `adapters/dreamface/flows`. They submit real generations when executed. `turn-billing` reads an SSE prefix, a complete stream or an accessibility snapshot. Poll `generation-wait` with kind `turn`, the exact conversation and turn IDs, and timeout zero. A generated turn can still be pending while a refund settles. `chat-history` includes raw turn usage and optionally filters the requested page by turn ID. No account-wide balance delta is attributed to an individual turn.
